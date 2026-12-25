@@ -22,3 +22,6 @@ export const fonts = {
   text: 'DMSans-Regular',
   strong: 'DMSans-SemiBold',
 };
+
+/** The tab bar's usual height, plus what the names gain with Android's larger text. */
+export const tabBarHeight = (bottomInset, fontScale) => 49 + bottomInset + Math.ceil(16 * Math.max(0, fontScale - 1));

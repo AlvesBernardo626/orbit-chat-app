@@ -1,3 +1,5 @@
+import { useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -18,7 +20,7 @@ import { YouScreen } from './screens/YouScreen';
 import { useApp } from './state/AppContext';
 import { tabBadges } from './state/conversations';
 import { useStore } from './state/useStore';
-import { colors, fonts } from './theme';
+import { colors, fonts, tabBarHeight } from './theme';
 
 const Tabs = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -36,6 +38,8 @@ const tab = (icon) => ({ tabBarIcon: ({ color }) => <Icon name={icon} color={col
 
 function Home() {
   const { chat, account } = useApp();
+  const { fontScale } = useWindowDimensions();
+  const { bottom } = useSafeAreaInsets();
   const badges = tabBadges(useStore(account), useStore(chat).conversations);
   return (
     <Tabs.Navigator
@@ -46,6 +50,7 @@ function Home() {
         tabBarLabelStyle: { fontFamily: fonts.strong, fontSize: 12 },
         tabBarBadgeStyle: { backgroundColor: colors.orbit, color: '#fff' },
         tabBarHideOnKeyboard: true,
+        tabBarStyle: { height: tabBarHeight(bottom, fontScale) },
       }}
     >
       <Tabs.Screen name="Conversas" component={ConversationsScreen} options={{ ...tab('chat'), tabBarBadge: badges.conversations }} />

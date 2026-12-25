@@ -369,7 +369,7 @@ test('signing out asks first and clears conversations and friends')
 
 **Files:** Modify: este plano, com os resultados.
 
-- [ ] **Passo 1: Contra um servidor local**, com contas inventadas: `npm run server:test`, `adb reverse tcp:4732 tcp:4732` e app compilado com `ORBIT_SERVER=local`. Conferir no aparelho, com o PC aberto na mesma conta:
+- [x] **Passo 1: Contra um servidor local**, com contas inventadas: `npm run server:test`, `adb reverse tcp:4732 tcp:4732` e app compilado com `ORBIT_SERVER=local`. Conferir no aparelho, com o PC aberto na mesma conta:
   - criar conta, sair, entrar, redefinir senha; reabrir o app continua dentro;
   - texto, resposta, edição, menção e link nos dois sentidos; o que sai no celular aparece no PC e vice-versa, e as não lidas também;
   - foto, PDF e arquivo de 10 MB: enviar, ver, baixar e abrir em Downloads;
@@ -377,9 +377,30 @@ test('signing out asks first and clears conversations and friends')
   - bloquear a tela com a conversa aberta: a mensagem que chega fica não lida;
   - teclado, botão voltar, letra grande do Android e nomes compridos sem cortar nada;
   - modo avião depois de ver as fotos: elas continuam aparecendo.
-- [ ] **Passo 2: Medir:** 200 mensagens rolando sem engasgo; dados gastos em uma reconexão com 10 amigos com foto, antes e depois.
-- [ ] **Passo 3: Revisão final** do ramo por um revisor independente; corrigir o que for importante, com teste.
+- [x] **Passo 2: Medir:** 200 mensagens rolando sem engasgo; dados gastos em uma reconexão com 10 amigos com foto, antes e depois.
+- [x] **Passo 3: Revisão final** do ramo por um revisor independente; corrigir o que for importante, com teste.
 - [ ] **Passo 4: Instalar no celular do dono** a versão ligada ao servidor real só depois da publicação abaixo. O servidor atual não conhece os eventos novos.
+
+**Resultados (25/12/2026, Galaxy A54, Android 16, servidor local):**
+
+| O que | Resultado |
+| --- | --- |
+| Conta: criar, sair, entrar, redefinir senha, reabrir | certo |
+| Texto, resposta, edição, menção, não lidas entre aparelhos | certo; o outro aparelho foi simulado por um programa, as janelas do PC são cobertas por `test:chat` |
+| Foto, GIF, PDF e 10 MB: enviar e baixar | cópias idênticas; 10 MB + 1 byte é recusado; o Android oferece aplicativos para abrir o PDF baixado, nenhum foi aberto |
+| Quatro mensagens escritas sem conexão | chegaram uma vez, na ordem |
+| Queda no meio do envio de 10 MB | avisou e devolveu o arquivo; reenviado, chegou uma vez |
+| Tela apagada com a conversa aberta | a mensagem fica não lida e é lida na volta |
+| Fotos já vistas, sem conexão | continuam aparecendo |
+| Letra em 1,7x e nomes compridos | a barra de abas encostava na barra de gestos; corrigido |
+| Amigos, perfil, grupo com GIF, status, foto e cor | certo |
+| Rolar 200 mensagens | 1675 quadros, 2,45% atrasados, 99% em até 15 ms (versão de desenvolvimento) |
+| Uma reconexão com 10 amigos com foto de 20 KB | de 264,9 KB para 5,1 KB |
+
+As quedas foram feitas por um intermediário no computador, não pelo modo avião.
+Não testado no aparelho: enviar um pedido de amizade, trocar a capa e gerar um
+código novo pela aba Você (as telas abrem e têm testes automáticos), e o
+servidor real.
 
 ## Publicação desta etapa (só com o ok do dono)
 
