@@ -47,7 +47,7 @@ As etapas 1 a 4 ganham plano próprio quando a anterior estiver testada no celul
 
 ---
 
-### Tarefa 0: Pasta curta e ferramentas (com o dono)
+### Task 0: Pasta curta e ferramentas (com o dono)
 
 As tarefas 1 a 3 só precisam dos passos 2 e 3. Os demais podem esperar o ok do
 dono e um celular, até a Tarefa 4.
@@ -64,7 +64,7 @@ dono e um celular, até a Tarefa 4.
 - [ ] **Passo 5: Conectar o celular do dono** com a depuração USB ligada, guiando-o. Esperado: `adb devices` mostra um aparelho como `device`. A instalação por USB dispensa o registro no Google.
 - [ ] **Passo 6: Emulador, só se possível.** `emulator -accel-check`. Se a aceleração exigir mudar um recurso do Windows e reiniciar, perguntar antes; sem ela, seguir só com o celular.
 
-### Tarefa 1: Teste de chamadas dentro do projeto
+### Task 1: Teste de chamadas dentro do projeto
 
 Hoje o teste com três janelas existe só como rascunho fora do repositório. Ele é a garantia de que as próximas tarefas não quebram o PC.
 
@@ -95,7 +95,7 @@ test('without it the app uses the hosted server', () => {
 - [ ] **Passo 7: Proteger a publicação.** No passo "Gerar o instalador" do workflow, falhar se `ORBIT_SERVER_URL` estiver definida.
 - [ ] **Passo 8: Commit** `Add the three-window call test to the project`.
 
-### Tarefa 2: Conexão e qualidade compartilhadas
+### Task 2: Conexão e qualidade compartilhadas
 
 **Files:**
 - Create: `shared/client/{api,iceServers,shareQuality}.js`, `renderer/js/services.js`
@@ -136,7 +136,7 @@ test('the last known ICE list is kept when a refresh fails', async (t) => { /* e
 - [ ] **Passo 4: Rodar** `npm test` e `npm run test:calls`. Esperado: tudo passa.
 - [ ] **Passo 5: Commit** `Share connection and quality code between apps`.
 
-### Tarefa 3: Chamadas compartilhadas
+### Task 3: Chamadas compartilhadas
 
 **Files:**
 - Move: `renderer/js/{call,groupCall}.js` → `shared/client/`
@@ -182,7 +182,7 @@ test('rejoining a group keeps the mic muted', ...)                     // micMut
 - [ ] **Passo 7: Conferir o instalador.** Gerar numa cópia limpa com `npm run dist -- --publish never`, abrir o app empacotado num perfil temporário e confirmar que conecta ao servidor.
 - [ ] **Passo 8: Commit** `Share call logic between apps`.
 
-### Tarefa 4: App Android vazio
+### Task 4: App Android vazio
 
 **Files:**
 - Create: `mobile/` (modelo `@react-native-community/cli` 21.1.2, `--version 0.89.1`, nome `Orbit`, pacote `com.orbit.chat.mobile`), sem a pasta `ios/`
@@ -209,7 +209,7 @@ test('the phone app uses the shared code', () => {
 - [ ] **Passo 7: Conferir a separação.** `npm ci --omit=dev` numa cópia da raiz não instala `react-native`; `npx asar list` do app de PC não lista `mobile/`.
 - [ ] **Passo 8: Commit** `Add an empty Orbit app for Android`.
 
-### Tarefa 5: Conexão com o servidor
+### Task 5: Conexão com o servidor
 
 **Files:**
 - Create: `mobile/src/services.js`, `mobile/src/screens/StartScreen.js`
@@ -234,7 +234,7 @@ test('moves on as soon as the server answers', ...)                    // onRead
 - [ ] **Passo 5: No aparelho:** com o servidor local ligado, avança; em modo avião, mostra "Sem internet. Tentando de novo..." e avança ao voltar.
 - [ ] **Passo 6: Commit** `Connect the Android app to the server`.
 
-### Tarefa 6: Provar microfone e captura de tela
+### Task 6: Provar microfone e captura de tela
 
 A maior incerteza do projeto é esta biblioteca no React Native 0.89 em aparelhos reais. Melhor descobrir agora do que na etapa 3.
 
@@ -260,7 +260,7 @@ test('refusing the screen capture is reported like on the desktop', ...)
 - [ ] **Passo 6: Decisão.** Se a captura ou o áudio falhar por causa da biblioteca, parar e levar ao dono as opções antes de seguir.
 - [ ] **Passo 7: Commit** `Prove microphone and screen capture on Android`.
 
-### Tarefa 7: Testes do celular no GitHub
+### Task 7: Testes do celular no GitHub
 
 **Files:**
 - Modify: `.github/workflows/release.yml`, `BUILD.md`
