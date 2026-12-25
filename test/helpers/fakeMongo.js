@@ -37,21 +37,36 @@ class Collection {
   async createIndex() {}
   async insertOne(doc) { this.docs.push(structuredClone(doc)); }
   async findOne(query) { return strip(this.docs.find((d) => matches(d, query))); }
-  async updateOne(query, { $set }) {
-    const doc = this.docs.find((d) => matches(d, query));
-    if (doc) Object.assign(doc, structuredClone($set));
+  async updateOne(query, update, { upsert = false } = {}) {
+    const unknown = Object.keys(update).find((op) => !['$set', '$setOnInsert', '$max'].includes(op));
+    if (unknown) throw new Error(`fakeMongo: ${unknown} não suportado`);
+    let doc = this.docs.find((d) => matches(d, query));
+    if (!doc && !upsert) return;
+    if (!doc) {
+      doc = { ...query, ...structuredClone(update.$setOnInsert) };
+      this.docs.push(doc);
+    }
+    Object.assign(doc, structuredClone(update.$set));
+    Object.entries(update.$max || {}).forEach(([key, value]) => {
+      if (doc[key] === undefined || value > doc[key]) doc[key] = value;
+    });
   }
+  async countDocuments(query) { return this.docs.filter((d) => matches(d, query)).length; }
   async deleteOne(query) {
     const i = this.docs.findIndex((d) => matches(d, query));
     if (i >= 0) this.docs.splice(i, 1);
   }
   async deleteMany(query) { this.docs = this.docs.filter((d) => !matches(d, query)); }
   find(query) {
-    const rows = this.docs.filter((d) => matches(d, query)).map(strip);
+    let rows = this.docs.filter((d) => matches(d, query)).map(strip);
     return {
       sort(spec) {
         const [key, dir] = Object.entries(spec)[0];
         rows.sort((a, b) => (a[key] - b[key]) * dir);
+        return this;
+      },
+      limit(n) {
+        rows = rows.slice(0, n);
         return this;
       },
       toArray: async () => rows,

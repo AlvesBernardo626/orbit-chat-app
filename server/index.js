@@ -14,6 +14,7 @@ const ID_FIELDS = ['id', 'to', 'groupId', 'withUserId', 'friendId', 'friendshipI
 function isValidPayload(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
   if (ID_FIELDS.some((field) => payload[field] != null && typeof payload[field] !== 'string')) return false;
+  if (payload.clientId != null && (typeof payload.clientId !== 'string' || payload.clientId.length > 64)) return false;
   return !Array.isArray(payload.memberIds) || payload.memberIds.every((id) => typeof id === 'string');
 }
 
@@ -166,6 +167,11 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       });
     }
 
+    /** Tells this person's other devices, not the one that is asking. */
+    function toOwnDevices(event, payload) {
+      socket.to(`user:${currentUserId}`).emit(event, payload);
+    }
+
     async function joinSession(user) {
       currentUserId = user.id;
       socket.join(`user:${user.id}`);
@@ -249,6 +255,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const result = await db.updateUserProfile(currentUserId, patch);
       if (result.error) return ack({ error: result.error });
       ack({ user: selfUser(result.user) });
+      toOwnDevices('account:updated', { user: selfUser(result.user) });
       await broadcastProfile(result.user);
     });
 
@@ -257,6 +264,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!VALID_STATUSES.includes(status)) return ack({ error: 'invalid_status' });
       const user = await db.updateUserStatus(currentUserId, status);
       ack({ user: selfUser(user) });
+      toOwnDevices('account:updated', { user: selfUser(user) });
       await broadcastPresence(user);
     });
 
@@ -269,6 +277,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       // buttons work immediately — db.getUserById() doesn't carry it (only
       // listPendingIncoming/Outgoing do), so it must be added by hand here.
       io.to(`user:${result.target.id}`).emit('friend:incoming', { ...publicUser(fromUser), friendshipId: result.friendship.id });
+      toOwnDevices('friend:updated', {});
       ack({ ok: true, target: { ...publicUser(result.target), friendshipId: result.friendship.id } });
     });
 
@@ -320,14 +329,16 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       }
     });
 
-    handle('message:send', async ({ to, text, replyToId, attachmentIds, mentions }, ack) => {
+    handle('message:send', async ({ to, text, replyToId, attachmentIds, mentions, clientId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
       const result = await db.addMessage(currentUserId, to, {
-        text, replyToId, attachmentIds, mentions: cleanMentions(mentions, [to]),
+        text, replyToId, attachmentIds, mentions: cleanMentions(mentions, [to]), clientId,
       });
       if (result.error) return ack({ error: result.error });
       ack({ ok: true, message: result.message });
+      if (result.repeated) return;
+      toOwnDevices('message:own', { message: result.message });
       io.to(`user:${to}`).emit('message:receive', result.message);
     });
 
@@ -355,6 +366,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (result.error) return ack({ error: result.error });
       const { message } = result;
       ack({ ok: true, message });
+      toOwnDevices('message:own', { message });
       if (message.groupId) {
         const group = await db.getGroupById(message.groupId);
         if (group) {
@@ -365,6 +377,21 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       } else if (message.to) {
         io.to(`user:${message.to}`).emit('message:edited', message);
       }
+    });
+
+    handle('conversations:list', async (_payload, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      ack({ conversations: await db.listConversations(currentUserId) });
+    });
+
+    handle('conversation:read', async ({ type, id, upTo }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!['dm', 'group'].includes(type) || !id || !Number.isFinite(upTo)) return ack({ error: 'invalid_request' });
+      if (type === 'group' && !(await db.isGroupMember(id, currentUserId))) return ack({ error: 'not_member' });
+      if (type === 'dm' && !(await db.areFriends(currentUserId, id))) return ack({ error: 'not_friends' });
+      const counts = await db.markConversationRead(currentUserId, type, id, upTo);
+      ack(counts);
+      toOwnDevices('conversation:read', { type, id, ...counts });
     });
 
     // --- Groups ---
@@ -424,16 +451,18 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ groups: payloads });
     });
 
-    handle('group:message:send', async ({ groupId, text, replyToId, attachmentIds, mentions, mentionAll }, ack) => {
+    handle('group:message:send', async ({ groupId, text, replyToId, attachmentIds, mentions, mentionAll, clientId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
       if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
       const result = await db.addGroupMessage(groupId, currentUserId, {
-        text, replyToId, attachmentIds, mentions: cleanMentions(mentions, group.members), mentionAll: !!mentionAll,
+        text, replyToId, attachmentIds, mentions: cleanMentions(mentions, group.members), mentionAll: !!mentionAll, clientId,
       });
       if (result.error) return ack({ error: result.error });
       const { message } = result;
       ack({ ok: true, message });
+      if (result.repeated) return;
+      toOwnDevices('message:own', { message });
       group.members.forEach((id) => {
         if (id !== currentUserId) io.to(`user:${id}`).emit('group:message:receive', message);
       });

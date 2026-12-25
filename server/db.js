@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { MongoClient, GridFSBucket } = require('mongodb');
+const { createReads } = require('./reads');
 
 const MAX_GROUP_MEMBERS = 10;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -61,8 +62,10 @@ async function createDb(mongoUri) {
   // survive Render redeploys (its disk is wiped on every deploy).
   const bucket = new GridFSBucket(db, { bucketName: 'attachments' });
   const fileDocs = db.collection('attachments.files');
+  const reads = createReads(db);
 
   await Promise.all([
+    reads.init(),
     users.createIndex({ usernameLower: 1 }, { unique: true }),
     users.createIndex({ id: 1 }, { unique: true }),
     friendships.createIndex({ id: 1 }, { unique: true }),
@@ -71,6 +74,11 @@ async function createDb(mongoUri) {
     messages.createIndex({ id: 1 }, { unique: true }),
     messages.createIndex({ from: 1, to: 1 }),
     messages.createIndex({ groupId: 1 }),
+    messages.createIndex({ from: 1, to: 1, createdAt: 1 }),
+    messages.createIndex({ groupId: 1, createdAt: 1 }),
+    messages.createIndex({ from: 1, clientId: 1 }, {
+      unique: true, partialFilterExpression: { clientId: { $exists: true } },
+    }),
     groups.createIndex({ id: 1 }, { unique: true }),
     groups.createIndex({ members: 1 }),
     sessions.createIndex({ tokenHash: 1 }, { unique: true }),
@@ -407,7 +415,16 @@ async function createDb(mongoUri) {
     return { $or: [{ from: userIdA, to: userIdB }, { from: userIdB, to: userIdA }] };
   }
 
-  async function createMessage(base, scope, { text, replyToId, attachmentIds, mentions, mentionAll }) {
+  // The app repeats a request whose answer was lost with the connection; the
+  // clientId it chose tells a repeat from a new message with the same text.
+  async function sentBefore(from, clientId) {
+    const message = clientId && await messages.findOne({ from, clientId }, NO_ID);
+    return message ? { message, repeated: true } : null;
+  }
+
+  async function createMessage(base, scope, { text, replyToId, attachmentIds, mentions, mentionAll, clientId }) {
+    const before = await sentBefore(base.from, clientId);
+    if (before) return before;
     const attachments = await resolveAttachments(base.from, attachmentIds);
     const trimmed = String(text || '').trim().slice(0, 4000);
     if (!trimmed && attachments.length === 0) return { error: 'empty' };
@@ -422,13 +439,23 @@ async function createDb(mongoUri) {
     if (attachments.length) message.attachments = attachments;
     if (mentions && mentions.length) message.mentions = mentions;
     if (mentionAll) message.mentionAll = true;
-    await messages.insertOne(message);
+    if (clientId) message.clientId = clientId;
+    try {
+      await messages.insertOne(message);
+    } catch (err) {
+      const twin = err && err.code === 11000 && await sentBefore(base.from, clientId);
+      if (twin) return twin;
+      throw err;
+    }
     delete message._id;
     return { message };
   }
 
+  // Whoever answers has read what came before, whichever app they used.
   async function addMessage(fromId, toId, content) {
-    return createMessage({ from: fromId, to: toId }, dmScope(fromId, toId), content);
+    const result = await createMessage({ from: fromId, to: toId }, dmScope(fromId, toId), content);
+    if (result.message) await reads.markRead(fromId, `dm:${toId}`, result.message.createdAt);
+    return result;
   }
 
   async function getConversation(userIdA, userIdB, limit = 200) {
@@ -437,8 +464,38 @@ async function createDb(mongoUri) {
   }
 
   async function lastMessageWith(userIdA, userIdB) {
-    const conv = await getConversation(userIdA, userIdB, 1);
-    return conv[conv.length - 1] || null;
+    return latest(dmScope(userIdA, userIdB));
+  }
+
+  async function latest(scope) {
+    const [message] = await messages.find(scope, NO_ID).sort({ createdAt: -1 }).limit(1).toArray();
+    return message || null;
+  }
+
+  // --- Conversation list and unread counts ---
+  function unreadIn(userId, type, id) {
+    const others = type === 'dm' ? { from: id, to: userId } : { groupId: id, from: { $ne: userId } };
+    return reads.summary(userId, `${type}:${id}`, others);
+  }
+
+  async function listConversations(userId) {
+    const [friends, joined] = await Promise.all([listFriends(userId), listGroupsForUser(userId)]);
+    const entry = async (type, id, lastMessage) => (
+      { type, id, lastMessage: await lastMessage, ...(await unreadIn(userId, type, id)) });
+    return Promise.all([
+      ...friends.map((f) => entry('dm', f.id, lastMessageWith(userId, f.id))),
+      ...joined.map((g) => entry('group', g.id, latest({ groupId: g.id }))),
+    ]);
+  }
+
+  async function markConversationRead(userId, type, id, upTo) {
+    await reads.markRead(userId, `${type}:${id}`, upTo);
+    return unreadIn(userId, type, id);
+  }
+
+  // People who join a group later aren't behind on what was said before.
+  async function startReading(groupId, memberIds) {
+    await Promise.all(memberIds.map((id) => reads.markRead(id, `group:${groupId}`, Date.now())));
   }
 
   async function getMessage(id) {
@@ -473,6 +530,7 @@ async function createDb(mongoUri) {
     };
     await groups.insertOne(group);
     delete group._id;
+    await startReading(id, uniqueMembers);
     return { group };
   }
 
@@ -498,6 +556,7 @@ async function createDb(mongoUri) {
     if (!group) return { error: 'not_found' };
     const merged = [...new Set([...group.members, ...newMemberIds])];
     if (merged.length > MAX_GROUP_MEMBERS) return { error: 'too_many_members' };
+    await startReading(groupId, merged.filter((id) => !group.members.includes(id)));
     await groups.updateOne({ id: groupId }, { $set: { members: merged } });
     return { group: await getGroupById(groupId) };
   }
@@ -507,7 +566,9 @@ async function createDb(mongoUri) {
   }
 
   async function addGroupMessage(groupId, fromId, content) {
-    return createMessage({ groupId, from: fromId }, { groupId }, content);
+    const result = await createMessage({ groupId, from: fromId }, { groupId }, content);
+    if (result.message) await reads.markRead(fromId, `group:${groupId}`, result.message.createdAt);
+    return result;
   }
 
   async function getGroupConversation(groupId, limit = 200) {
@@ -525,6 +586,7 @@ async function createDb(mongoUri) {
     const withFiles = await messages.find({ groupId, attachments: { $exists: true } }, NO_ID).toArray();
     await groups.deleteOne({ id: groupId });
     await messages.deleteMany({ groupId });
+    await reads.forget(`group:${groupId}`);
     await deleteFiles(withFiles.flatMap((m) => m.attachments.map((a) => a.id)));
     return { group };
   }
@@ -557,6 +619,8 @@ async function createDb(mongoUri) {
     addMessage,
     getConversation,
     lastMessageWith,
+    listConversations,
+    markConversationRead,
     editMessage,
     createGroup,
     getGroupById,

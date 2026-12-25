@@ -32,4 +32,23 @@ function register(socket, username) {
   return call(socket, 'auth:register', { username, password: 'senha-teste', confirmPassword: 'senha-teste' });
 }
 
-module.exports = { startTestServer, connect, call, register };
+async function befriend(a, b, bUser) {
+  const { target } = await call(a, 'friend:request', { username: bUser.username, tag: bUser.tag });
+  await call(b, 'friend:respond', { friendshipId: target.friendshipId, accept: true });
+}
+
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+/** Keeps what a socket is sent; `of(event)` waits a moment for late ones. */
+function record(socket) {
+  const received = [];
+  socket.onAny((event, payload) => received.push({ event, payload }));
+  return {
+    of: async (event) => {
+      await pause(80);
+      return received.filter((r) => r.event === event).map((r) => r.payload);
+    },
+  };
+}
+
+module.exports = { startTestServer, connect, call, register, befriend, pause, record };

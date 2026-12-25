@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { fork } = require('node:child_process');
 const { once } = require('node:events');
-const { startTestServer, connect, call, register } = require('./helpers/server');
+const { startTestServer, connect, call, register, befriend } = require('./helpers/server');
 
 let server;
 const sockets = [];
@@ -12,16 +12,11 @@ const open = () => { const s = connect(server.url); sockets.push(s); return s; }
 before(async () => { server = await startTestServer(); });
 after(() => { sockets.forEach((s) => s.disconnect()); setImmediate(() => process.exit()); });
 
-async function befriend(a, b, bUser) {
-  const { target } = await call(a, 'friend:request', { username: bUser.username, tag: bUser.tag });
-  await call(b, 'friend:respond', { friendshipId: target.friendshipId, accept: true });
-}
-
 const EVENTS = [
   'auth:register', 'auth:login', 'auth:session', 'auth:logout', 'ice:config', 'profile:update', 'status:update',
   'friend:request', 'friend:respond', 'friend:remove', 'friends:list', 'file:upload', 'message:send',
   'messages:history', 'message:edit', 'group:create', 'group:update', 'group:delete', 'group:add-members',
-  'groups:list', 'group:message:send', 'group:messages:history', 'call:group-start', 'call:group-join',
+  'conversations:list', 'conversation:read', 'groups:list', 'group:message:send', 'group:messages:history', 'call:group-start', 'call:group-join',
   'call:group-leave', 'call:group-offer', 'call:group-answer', 'call:group-ice-candidate',
   'screenshare:group-state', 'call:group-mic-state', 'call:invite', 'call:cancel', 'call:accept', 'call:decline',
   'call:offer', 'call:answer', 'call:ice-candidate', 'call:end', 'screenshare:state', 'call:mic-state',
