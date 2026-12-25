@@ -63,7 +63,7 @@ pessoa e transmite a própria.
   Fonte: https://developer.android.com/developer-verification/guides/limited-distribution
 - Atualizações só instalam se assinadas com a mesma chave. Perder a chave
   obriga todos a desinstalar e instalar de novo.
-- O servidor roda no Render (`orbit-signaling`), que publica a cada push na
+- O servidor roda no Render (`orbit-signaling`, plano gratuito), que publica a cada push na
   `main`. Ele guarda presença e chamadas só na memória.
 - O build nativo no Windows falha com caminhos muito longos. O projeto precisa
   ficar numa pasta curta, como `C:\Orbit`.
@@ -122,8 +122,9 @@ Grotesque nos títulos e DM Sans no resto. Tudo em português.
 - Ao começar, o som sai no fone conectado, se houver; senão, no viva-voz.
 - Uma ligação comum silencia o microfone e o som do Orbit; ao terminar, voltam
   como estavam.
-- Trocar entre Wi-Fi e dados não derruba a chamada: vale a reconexão do PC,
-  com os mesmos 30 segundos de limite.
+- Trocar entre Wi-Fi e dados não derruba a chamada. O app percebe a troca, refaz
+  na hora a conexão com o servidor e pede a reconexão da chamada, seja quem
+  ligou ou quem atendeu. O limite continua em 30 segundos.
 
 ### Transmissão do celular
 
@@ -132,6 +133,11 @@ Grotesque nos títulos e DM Sans no resto. Tudo em português.
 - Qualidade **[minha escolha]**: "Jogos e vídeos" 720p a 30 quadros, até
   2,5 Mbps; "Texto nítido" 1080p a 15, até 2 Mbps; "Internet lenta" 480p a 20,
   até 800 kbps. Total de envio em grupo: 5 Mbps, dividido entre quem assiste.
+- Cada pessoa que assiste exige um envio separado do celular. O alvo garantido é
+  transmitir para **até 4 pessoas**; com mais, até 9, funciona no que o aparelho
+  aguentar, e o app reduz quadros e resolução antes de travar **[minha escolha]**.
+- Em Androids recentes, bloquear a tela encerra a transmissão. A chamada segue e
+  o app avisa que a transmissão parou.
 - Em dados móveis a opção inicial é "Internet lenta", com aviso de consumo.
 - Notificações do próprio Orbit não mostram texto de mensagens, então não
   vazam conversas na transmissão.
@@ -142,13 +148,39 @@ Hoje os sinais de chamada vão para todos os aparelhos da conta, que tentariam
 atender juntos. O servidor passa a saber em qual aparelho a chamada está:
 
 - Uma chamada recebida toca em todos. Quando um atende ou recusa, os outros
-  param de tocar.
+  param de tocar. Exceção: recusar uma chamada **em grupo** num PC ainda não
+  atualizado não avisa o servidor, e o celular segue tocando até o limite.
 - Os sinais seguintes vão só para o aparelho que está na chamada, identificado
   pela sessão de login, para sobreviver a uma reconexão.
 - Cada conta fica em uma chamada por vez. Se tentar ligar ou entrar por outro
   aparelho, recebe o aviso "Você já está em uma chamada em outro aparelho".
+- Ligar para quem já está em chamada não toca em nenhum aparelho; quem liga lê
+  "Ana está em outra chamada". Uma chamada em grupo que começa nessa hora só
+  aparece como ativa no grupo **[minha escolha]**.
 - As versões atuais do PC continuam funcionando sem atualização: param de
-  tocar pelo mesmo aviso de chamada cancelada que já entendem.
+  tocar pelos avisos que já entendem: chamada cancelada (1:1) e lista de
+  participantes vazia, seguida da lista correta (grupo).
+
+### Conversas nos dois aparelhos
+
+- Mensagens enviadas ou editadas em um aparelho aparecem na hora no outro. É um
+  aviso novo, separado de mensagem recebida, que as versões antigas do PC
+  confundiriam **[minha escolha]**.
+- As não lidas passam a ficar no servidor: ler em um aparelho limpa no outro, e
+  o PC deixa de perder a contagem ao fechar **[minha escolha]**. O que já existe
+  no dia da mudança conta como lido.
+- O servidor fornece a lista de conversas com a última mensagem e as não lidas,
+  para o celular não baixar todos os históricos.
+
+### Consumo de dados e servidor dormindo
+
+- Hoje as fotos e capas vão embutidas em cada login e reconexão, e um GIF pode
+  ter até 8 MB. O celular recebe endereços e guarda as imagens; o formato antigo
+  continua para o PC.
+- O Render está no plano gratuito, que dorme após 15 minutos sem uso e leva
+  cerca de um minuto para acordar. O app mostra "Acordando o servidor..." e
+  tenta sozinho. Receber chamadas é pouco afetado, porque quem liga já o acordou.
+  Continuar no plano gratuito é **[minha escolha]**; o pago elimina a espera.
 
 ### Com o app fechado
 
@@ -212,23 +244,25 @@ começa.
 3. **Tela:** assistir e transmitir.
 4. **App fechado, atualização e publicação** para os amigos.
 
-O servidor muda aos poucos, sempre aceitando as versões do PC em uso. Nada do
+O PC também ganha partes disso (conversas sincronizadas, não lidas, recusa em
+grupo) e sai em versões normais, cada uma com o seu ok. O servidor muda aos poucos, sempre aceitando as versões do PC em uso. Nada do
 Android é publicado para os amigos antes da etapa 4.
 
 ## Como saber que funciona
 
 - Testes automáticos para o que é compartilhado e para o servidor: roteamento
-  por aparelho, convites guardados, registro e remoção de avisos, e a
+  por aparelho, convites guardados, não lidas, registro e remoção de avisos, e a
   convivência com clientes antigos.
 - Chamadas automáticas entre um emulador e o app de PC.
 - Num celular real, com o dono: chamada de 15 minutos com a tela apagada, em
   Wi-Fi e em dados; troca de rede no meio; fone Bluetooth; transmitir por 10
-  minutos sem travar; tocar com o app fechado há uma hora.
+  minutos para 4 pessoas sem travar; tocar com o app fechado há uma hora.
 
 ## O que depende do dono
 
 1. Conta de distribuição limitada no Android Developer Console e registro do
-   pacote.
+   pacote. Pede uma conta Google com verificação em duas etapas e um perfil de
+   pagamentos do Google com nome e endereço legais, embora seja gratuita.
 2. Projeto no Firebase.
 3. Gerar a chave de assinatura com um comando pronto, guardar a cópia e
    cadastrar os segredos no GitHub e no Render.
