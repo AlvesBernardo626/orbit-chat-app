@@ -185,3 +185,13 @@ test('only friends and members can use the new events', async () => {
   assert.deepEqual(await ask(stranger, 'call:group-decline', { groupId: group.id }), { error: 'not_member' });
   assert.deepEqual(await call(open(), 'call:group-decline', { groupId: group.id }), { error: 'unauthorized' });
 });
+
+test('giving up right after calling or joining leaves nothing behind', async () => {
+  bia.socket.emit('call:invite', { to: ana.id });
+  bia.socket.emit('call:cancel', { to: ana.id });
+  assert.equal((await ana.seen.of('call:cancelled')).length, 1);
+  bia.socket.emit('call:group-start', { groupId: group.id });
+  bia.socket.emit('call:group-leave', { groupId: group.id });
+  assert.deepEqual((await caio.seen.of('call:group-roster')).at(-1).participantIds, []);
+  assert.equal((await ask(caio, 'call:invite', { to: bia.id })).ok, true);
+});

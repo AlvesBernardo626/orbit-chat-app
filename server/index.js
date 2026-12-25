@@ -252,6 +252,17 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       });
     }
 
+    /** Call events are handled one at a time, in the order they were sent:
+     * giving up on a call must not overtake starting it. */
+    let previous = Promise.resolve();
+    function handleCall(event, handler) {
+      handle(event, (payload, ack) => {
+        const mine = previous.then(() => handler(payload, ack));
+        previous = mine.catch(() => {});
+        return mine;
+      });
+    }
+
     /** Tells this person's other devices, not the one that is asking. */
     function toOwnDevices(event, payload) {
       send(socket, `user:${currentUserId}`, event, payload);
@@ -599,7 +610,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     }
 
     // Group calls are a mesh: every participant connects to every other.
-    handle('call:group-start', async ({ groupId }, ack) => {
+    handleCall('call:group-start', async ({ groupId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
       if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
@@ -615,7 +626,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ ok: true });
     });
 
-    handle('call:group-join', async ({ groupId }, ack) => {
+    handleCall('call:group-join', async ({ groupId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
       if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
@@ -632,7 +643,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ ok: true, participants: existing.map((id) => publicUser(members.get(id))).filter(Boolean) });
     });
 
-    handle('call:group-decline', async ({ groupId }, ack) => {
+    handleCall('call:group-decline', async ({ groupId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
       stopRingingElsewhere(groupId);
@@ -640,7 +651,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ ok: true });
     });
 
-    handle('call:group-leave', async ({ groupId }, ack) => {
+    handleCall('call:group-leave', async ({ groupId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (calls.leave(groupId, currentUserId, device)) {
         tellGroupCall(groupId, 'call:group-participant-left', { groupId, userId: currentUserId });
@@ -660,18 +671,18 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (target) notifyDevice(target.device, event, { ...payload, from: currentUserId });
       ack({ ok: true });
     };
-    handle('call:group-offer', groupRelay('call:group-offer'));
-    handle('call:group-answer', groupRelay('call:group-answer'));
-    handle('call:group-ice-candidate', groupRelay('call:group-ice-candidate'));
+    handleCall('call:group-offer', groupRelay('call:group-offer'));
+    handleCall('call:group-answer', groupRelay('call:group-answer'));
+    handleCall('call:group-ice-candidate', groupRelay('call:group-ice-candidate'));
 
-    handle('screenshare:group-state', ({ groupId, sharing }, ack) => {
+    handleCall('screenshare:group-state', ({ groupId, sharing }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!inGroupCall(groupId)) return ack({ error: 'not_in_call' });
       tellGroupCall(groupId, 'screenshare:group-state', { groupId, userId: currentUserId, sharing });
       ack({ ok: true });
     });
 
-    handle('call:group-mic-state', ({ groupId, muted }, ack) => {
+    handleCall('call:group-mic-state', ({ groupId, muted }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!inGroupCall(groupId)) return ack({ error: 'not_in_call' });
       tellGroupCall(groupId, 'call:group-mic-state', { groupId, userId: currentUserId, muted });
@@ -682,7 +693,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     // call:incoming carries the caller's whole profile, because the person
     // being called may know nothing about them yet; every other event only
     // says who it is `from`.
-    handle('call:invite', async ({ to }, ack) => {
+    handleCall('call:invite', async ({ to }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
       const caller = await db.getUserById(currentUserId);
@@ -694,7 +705,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ ok: true });
     });
 
-    handle('call:accept', (payload, ack) => {
+    handleCall('call:accept', (payload, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const call = calls.answer(currentUserId, device, payload.to);
       if (!call) return ack({ error: 'call_ended' });
@@ -737,15 +748,15 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       };
     };
 
-    handle('call:cancel', hangUp('call:cancelled'));
-    handle('call:decline', hangUp('call:declined'));
-    handle('call:end', hangUp('call:end'));
-    handle('call:offer', relay('call:offer'));
-    handle('call:answer', relay('call:answer'));
-    handle('call:ice-candidate', relay('call:ice-candidate'));
-    handle('call:reconnect', relay('call:reconnect'));
-    handle('screenshare:state', relay('screenshare:state'));
-    handle('call:mic-state', relay('call:mic-state'));
+    handleCall('call:cancel', hangUp('call:cancelled'));
+    handleCall('call:decline', hangUp('call:declined'));
+    handleCall('call:end', hangUp('call:end'));
+    handleCall('call:offer', relay('call:offer'));
+    handleCall('call:answer', relay('call:answer'));
+    handleCall('call:ice-candidate', relay('call:ice-candidate'));
+    handleCall('call:reconnect', relay('call:reconnect'));
+    handleCall('screenshare:state', relay('screenshare:state'));
+    handleCall('call:mic-state', relay('call:mic-state'));
 
     handle('disconnect', async () => {
       if (!currentUserId) return;

@@ -1,4 +1,8 @@
+import { callProblem } from './callProblem.js';
 import { watchPeer } from './peerWatch.js';
+
+// As long as a 1:1 call: people may still be in it, but nobody is answering.
+const RINGING_MS = 55000;
 
 class GroupCallManager {
   /** @param platform what each app provides: see renderer/js/services.js */
@@ -12,9 +16,15 @@ class GroupCallManager {
     this.micMuted = false;
     this._micMutedBeforeDeafen = false;
     this.deafened = false;
+    /** On a regular phone call: silent both ways, whatever is muted here. */
+    this.held = false;
+    /** Whether the person is in a call this manager knows nothing about. */
+    this.otherCall = () => false;
     this.sharingLocal = false;
     this.localScreenStream = null;
     this._localSpeakingTracker = null;
+    this._ringTimer = null;
+    this._callNumber = 0; // goes up when a call ends, for what was still being waited for
     /** peerId -> { pc, user, voice, remoteScreenStream, screenSender, iceQueue, speakingTracker } */
     this.peers = new Map();
     /** peerId -> candidate[] — ICE candidates that arrived before _ensurePeer()
@@ -43,6 +53,7 @@ class GroupCallManager {
 
   async startGroupCall(group) {
     if (this.state !== 'idle') return;
+    const call = this._callNumber;
     this.state = 'connected';
     this.group = group;
     this.groupId = group.id;
@@ -52,7 +63,8 @@ class GroupCallManager {
       await this._ensureLocalAudio();
       await this.platform.emit('call:group-start', { groupId: group.id });
     } catch (err) {
-      this.platform.toast('Não foi possível iniciar a chamada em grupo', 'err');
+      if (call !== this._callNumber) return;
+      this.platform.toast(callProblem(err, 'Não foi possível iniciar a chamada em grupo'), 'err');
       this.leaveCall();
     }
   }
@@ -74,11 +86,14 @@ class GroupCallManager {
 
   declineIncoming() {
     if (this.state !== 'ringing') return;
+    this.platform.emit('call:group-decline', { groupId: this.groupId }).catch(() => {});
     this._resetIdle();
   }
 
   async _joinMesh() {
     const groupId = this.groupId;
+    const call = this._callNumber;
+    clearTimeout(this._ringTimer);
     this.state = 'connected';
     this.connectedAt = Date.now();
     this._notify();
@@ -86,13 +101,16 @@ class GroupCallManager {
       await this._ensureLocalAudio();
       await this._connectToParticipants(groupId);
     } catch (err) {
-      this.platform.toast('Não foi possível entrar na chamada em grupo', 'err');
+      if (call !== this._callNumber) return;
+      this.platform.toast(callProblem(err, 'Não foi possível entrar na chamada em grupo'), 'err');
       this.leaveCall();
     }
   }
 
   async _connectToParticipants(groupId) {
+    const call = this._callNumber;
     const res = await this.platform.emit('call:group-join', { groupId });
+    if (call !== this._callNumber) return;
     for (const user of res.participants || []) {
       const entry = this._ensurePeer(user);
       entry.isOfferer = true;
@@ -108,18 +126,21 @@ class GroupCallManager {
   async rejoin() {
     if (this.state !== 'connected') return;
     const { groupId } = this;
+    const call = this._callNumber;
     this.peers.forEach((entry) => this._teardownPeer(entry));
     this.peers.clear();
     this._orphanIceCandidates.clear();
     this._notify();
     try {
       await this.platform.emit('call:group-leave', { groupId });
-      if (this.groupId !== groupId) return;
+      if (call !== this._callNumber) return;
       await this._connectToParticipants(groupId);
+      if (call !== this._callNumber) return;
       this._broadcastMicState();
       if (this.sharingLocal) this.platform.emit('screenshare:group-state', { groupId, sharing: true }).catch(() => {});
     } catch (err) {
-      this.platform.toast('Não foi possível voltar para a chamada em grupo', 'err');
+      if (call !== this._callNumber) return;
+      this.platform.toast(callProblem(err, 'Não foi possível voltar para a chamada em grupo'), 'err');
       this.leaveCall();
     }
   }
@@ -132,40 +153,51 @@ class GroupCallManager {
 
   toggleMic() {
     if (!this.localStream) return;
-    const track = this.localStream.getAudioTracks()[0];
-    if (!track) return;
-    track.enabled = !track.enabled;
-    this.micMuted = !track.enabled;
-    this._broadcastMicState();
+    this.micMuted = !this.micMuted;
+    this._applyMic();
+    this._notify();
+  }
+
+  setHeld(held) {
+    if (this.held === held) return;
+    this.held = held;
+    this._applyMic();
+    this._applySound();
     this._notify();
   }
 
   toggleDeafen() {
     this.deafened = !this.deafened;
-    this.peers.forEach((entry) => {
-      if (entry.voice) entry.voice.setMuted(this.deafened);
-    });
+    this._applySound();
 
     // Deafening also mutes the mic (like Discord) — and un-deafening
     // restores whatever mute state the mic had right before, instead of
     // always force-unmuting someone who had muted themselves on purpose.
-    const track = this.localStream && this.localStream.getAudioTracks()[0];
-    if (track) {
-      if (this.deafened) {
-        this._micMutedBeforeDeafen = this.micMuted;
-        track.enabled = false;
-        this.micMuted = true;
-      } else {
-        track.enabled = !this._micMutedBeforeDeafen;
-        this.micMuted = this._micMutedBeforeDeafen;
-      }
-      this._broadcastMicState();
+    if (this.localStream) {
+      if (this.deafened) this._micMutedBeforeDeafen = this.micMuted;
+      this.micMuted = this.deafened || this._micMutedBeforeDeafen;
+      this._applyMic();
     }
     this._notify();
   }
 
+  _silent() { return this.deafened || this.held; }
+
+  _applySound() {
+    this.peers.forEach((entry) => {
+      if (entry.voice) entry.voice.setMuted(this._silent());
+    });
+  }
+
+  /** Makes the mic match what was chosen, and tells the others. */
+  _applyMic() {
+    if (!this.localStream) return;
+    this.localStream.getAudioTracks().forEach((track) => { track.enabled = !this.micMuted && !this.held; });
+    this._broadcastMicState();
+  }
+
   _broadcastMicState() {
-    if (this.groupId) this.platform.emit('call:group-mic-state', { groupId: this.groupId, muted: this.micMuted }).catch(() => {});
+    if (this.groupId) this.platform.emit('call:group-mic-state', { groupId: this.groupId, muted: this.micMuted || this.held }).catch(() => {});
   }
 
   async toggleScreenShare() {
@@ -249,11 +281,12 @@ class GroupCallManager {
   // ---- socket handlers ----
 
   _onIncoming({ group, from }) {
-    if (this.state !== 'idle') return;
+    if (this.state !== 'idle' || this.otherCall()) return;
     this.state = 'ringing';
     this.group = group;
     this.groupId = group.id;
     this.ringingFrom = from;
+    this._ringTimer = setTimeout(() => this._resetIdle(), RINGING_MS);
     this._notify();
   }
 
@@ -358,7 +391,7 @@ class GroupCallManager {
       return entry;
     }
     const pc = new this.platform.rtc.RTCPeerConnection({ iceServers: this.platform.getIceServers() });
-    entry = { pc, user, iceQueue: [], voice: null, remoteScreenStream: null, remoteSharing: false, micMuted: false, screenSender: null, screenAudioSender: null, speakingTracker: null, isOfferer: false, stopWatching: null };
+    entry = { pc, user, iceQueue: [], voice: null, remoteScreenStream: null, remoteSharing: false, micMuted: false, micSender: null, screenSender: null, screenAudioSender: null, speakingTracker: null, isOfferer: false, stopWatching: null };
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         this.platform.emit('call:group-ice-candidate', { groupId: this.groupId, to: user.id, candidate: event.candidate }).catch(() => {});
@@ -386,8 +419,8 @@ class GroupCallManager {
         if (!entry.voice) {
           const stream = new this.platform.rtc.MediaStream();
           stream.addTrack(event.track);
-          entry.voice = this.platform.playVoice(user.id, stream, { muted: this.deafened });
-          entry.speakingTracker = this.platform.trackSpeaking(stream);
+          entry.voice = this.platform.playVoice(user.id, stream, { muted: this._silent() });
+          entry.speakingTracker = this.platform.trackSpeaking(stream, () => event.receiver.getStats());
         } else {
           if (!entry.remoteScreenStream) entry.remoteScreenStream = new this.platform.rtc.MediaStream();
           entry.remoteScreenStream.addTrack(event.track);
@@ -417,7 +450,7 @@ class GroupCallManager {
 
   async _addLocalTracks(entry) {
     if (!this.localStream) return;
-    this.localStream.getAudioTracks().forEach((track) => entry.pc.addTrack(track, this.localStream));
+    this.localStream.getAudioTracks().forEach((track) => { entry.micSender = entry.pc.addTrack(track, this.localStream); });
     if (this.sharingLocal && this.localScreenStream) {
       entry.screenSender = entry.pc.addTrack(this.localScreenStream.getVideoTracks()[0], this.localScreenStream);
       const audioTrack = this.localScreenStream.getAudioTracks()[0];
@@ -428,9 +461,17 @@ class GroupCallManager {
 
   async _ensureLocalAudio() {
     if (this.localStream) return;
-    this.localStream = await this.platform.getMicrophone();
+    const call = this._callNumber;
+    const stream = await this.platform.getMicrophone();
+    if (call !== this._callNumber) { // nobody would ever turn it off
+      stream.getTracks().forEach((t) => t.stop());
+      throw new Error('call_ended');
+    }
+    this.localStream = stream;
     this.micMuted = false;
-    this._localSpeakingTracker = this.platform.trackSpeaking(this.localStream);
+    if (this.held) this._applyMic();
+    // The same voice goes to everyone, so any of the connections will do.
+    this._localSpeakingTracker = this.platform.trackSpeaking(stream, () => this.participantList()[0]?.micSender?.getStats());
   }
 
   async _createAndSendOffer(peerId) {
@@ -476,6 +517,8 @@ class GroupCallManager {
   }
 
   _resetIdle() {
+    clearTimeout(this._ringTimer);
+    this._callNumber += 1;
     this.state = 'idle';
     this.groupId = null;
     this.group = null;

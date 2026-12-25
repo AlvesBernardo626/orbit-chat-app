@@ -1,4 +1,4 @@
-const { test, before, afterEach } = require('node:test');
+const { test, before, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { createPlatforms, settle, FakeStream, FakeTrack } = require('./helpers/fakeRtc');
 
@@ -94,4 +94,95 @@ test('changing one person\'s volume leaves the others alone', async () => {
   const { ana } = await connected();
   ana.call.setPeerVolume('bia', 0.4);
   assert.deepEqual(ana.voices.map((v) => [v.userId, v.volume]).sort(), [['bia', 0.4], ['caio', null]]);
+});
+
+function alone() {
+  const [ana] = createPlatforms('ana');
+  ana.call = new GroupCallManager(ana.platform);
+  open.push(ana.call);
+  return ana;
+}
+
+test('leaving while the microphone is being asked for leaves it off', async () => {
+  const ana = alone();
+  const track = new FakeTrack('audio');
+  let give;
+  ana.nextMicrophone = () => new Promise((resolve) => { give = () => resolve(new FakeStream([track])); });
+  ana.call.startGroupCall({ id: 'turma' });
+  ana.call.leaveCall();
+  give();
+  await settle();
+  assert.equal(track.stopped, true);
+  assert.equal(ana.call.localStream, null);
+  assert.deepEqual(ana.toasts, []);
+  assert.ok(!ana.sent.some((s) => s.event === 'call:group-start'));
+});
+
+test('leaving while still joining connects to no one', async () => {
+  const [ana, bia] = createPlatforms('ana', 'bia');
+  for (const person of [ana, bia]) {
+    person.call = new GroupCallManager(person.platform);
+    open.push(person.call);
+  }
+  await ana.call.startGroupCall({ id: 'turma' });
+  await settle();
+  const send = bia.platform.emit;
+  bia.platform.emit = (event, payload) => {
+    if (event === 'call:group-join') setImmediate(() => bia.call.leaveCall());
+    return event === 'call:group-join' ? send(event, payload).then((r) => new Promise((done) => { setTimeout(() => done(r), 5); })) : send(event, payload);
+  };
+  bia.call.acceptIncoming();
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  await settle();
+  assert.equal(bia.call.peers.size, 0);
+  assert.equal(bia.connections.length, 0);
+});
+
+test('being in a call on another device is explained', async () => {
+  const ana = alone();
+  ana.refusals['call:group-start'] = 'in_call_elsewhere';
+  ana.refusals['call:group-join'] = 'in_call_elsewhere';
+  await ana.call.startGroupCall({ id: 'turma' });
+  ana.call.joinActiveCall({ id: 'turma' });
+  await settle();
+  assert.equal(ana.call.state, 'idle');
+  assert.deepEqual(ana.toasts, Array(2).fill('Você já está em uma chamada em outro aparelho'));
+});
+
+test('a phone call silences both ways and restores what was there', async () => {
+  const { ana, bia } = await connected();
+  const track = ana.call.localStream.getAudioTracks()[0];
+  ana.call.setHeld(true);
+  await settle();
+  assert.equal(track.enabled, false);
+  assert.ok(ana.voices.every((v) => v.muted));
+  assert.equal(bia.call.peers.get('ana').micMuted, true);
+  await ana.call.rejoin(); // back online in the middle of it
+  await settle();
+  assert.ok(ana.voices.every((v) => v.muted));
+  ana.call.setHeld(false);
+  await settle();
+  assert.equal(track.enabled, true);
+  assert.ok(ana.voices.filter((v) => !v.stopped).every((v) => !v.muted));
+  assert.equal(bia.call.peers.get('ana').micMuted, false);
+});
+
+test('declining a group call tells the server', () => {
+  const ana = alone();
+  ana.deliver('call:group-incoming', { group: { id: 'turma' }, from: { id: 'bia' } });
+  ana.call.declineIncoming();
+  assert.equal(ana.call.state, 'idle');
+  assert.deepEqual(ana.sent, [{ event: 'call:group-decline', payload: { groupId: 'turma' } }]);
+});
+
+test('a group call stops ringing after 55 seconds', () => {
+  const ana = alone();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    ana.deliver('call:group-incoming', { group: { id: 'turma' }, from: { id: 'bia' } });
+    mock.timers.tick(54999);
+    assert.equal(ana.call.state, 'ringing');
+    mock.timers.tick(1);
+    assert.equal(ana.call.state, 'idle');
+  } finally { mock.timers.reset(); }
 });

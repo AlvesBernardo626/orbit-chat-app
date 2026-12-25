@@ -1,3 +1,4 @@
+import { callProblem } from './callProblem.js';
 import { watchPeer } from './peerWatch.js';
 
 const NO_ANSWER_MS = 45000;
@@ -16,11 +17,16 @@ class CallManager {
     this.micMuted = false;
     this._micMutedBeforeDeafen = false;
     this.deafened = false;
+    /** On a regular phone call: silent both ways, whatever is muted here. */
+    this.held = false;
+    /** Whether the person is in a call this manager knows nothing about. */
+    this.otherCall = () => false;
     this.remoteMicMuted = false;
     this.sharingLocal = false;
     this.localScreenStream = null;
     this.remoteSharing = false;
     this.remoteScreenStream = null;
+    this._micSender = null;
     this._screenSender = null;
     this._screenAudioSender = null;
     this._voice = null;
@@ -28,6 +34,8 @@ class CallManager {
     this._remoteSpeakingTracker = null;
     this._iceQueue = [];
     this._isCaller = false;
+    this._answering = false;
+    this._callNumber = 0; // goes up when a call ends, for what was still being waited for
     this._ringTimer = null;
     this._stopWatching = null;
     this._listeners = [];
@@ -46,12 +54,14 @@ class CallManager {
     this.platform.on('call:answer', (payload) => this._onAnswer(payload));
     this.platform.on('call:ice-candidate', (payload) => this._onIceCandidate(payload));
     this.platform.on('call:end', (payload) => this._onRemoteEnd(payload));
+    this.platform.on('call:reconnect', (payload) => this._onReconnectAsked(payload));
     this.platform.on('screenshare:state', (payload) => this._onRemoteScreenState(payload));
     this.platform.on('call:mic-state', (payload) => this._onRemoteMicState(payload));
   }
 
   async startCall(peerUser) {
     if (this.state !== 'idle') return;
+    const call = this._callNumber;
     this.state = 'calling';
     this.peer = peerUser;
     this._isCaller = true;
@@ -63,7 +73,8 @@ class CallManager {
     try {
       await this.platform.emit('call:invite', { to: peerUser.id });
     } catch (err) {
-      this.platform.toast(err.message === 'offline' ? `${peerUser.username} está offline` : 'Não foi possível iniciar a chamada', 'err');
+      if (call !== this._callNumber) return;
+      this.platform.toast(callProblem(err, 'Não foi possível iniciar a chamada', peerUser.username), 'err');
       this._resetIdle();
     }
   }
@@ -77,7 +88,9 @@ class CallManager {
   async acceptIncoming() {
     if (this.state !== 'ringing' || !this.peer) return;
     const peerId = this.peer.id;
+    const call = this._callNumber;
     clearTimeout(this._ringTimer);
+    this._answering = true;
     this.state = 'connected';
     this.connectedAt = Date.now();
     this._notify();
@@ -85,9 +98,12 @@ class CallManager {
       this._ensurePeerConnection();
       await this._ensureLocalAudio();
       await this.platform.emit('call:accept', { to: peerId });
+      if (call === this._callNumber) this._answering = false;
     } catch (err) {
-      this.platform.toast('Não foi possível entrar na chamada', 'err');
-      this.endCall();
+      if (call !== this._callNumber) return;
+      this.platform.toast(callProblem(err, 'Não foi possível entrar na chamada'), 'err');
+      if (err.message === 'call_ended') this._forgetCall();
+      else this.endCall();
     }
   }
 
@@ -99,40 +115,55 @@ class CallManager {
 
   endCall() {
     if (this.peer) this.platform.emit('call:end', { to: this.peer.id }).catch(() => {});
-    this._cleanupLocal();
-    this._resetIdle();
+    this._forgetCall();
+  }
+
+  /** Asks for a new connection now, instead of waiting to notice that the
+   * old one is gone. Only the caller makes offers, so the other side asks. */
+  reconnect() {
+    if (this.state !== 'connected' || !this.pc) return;
+    if (this._isCaller) this._restartIce();
+    else this.platform.emit('call:reconnect', { to: this.peer.id }).catch(() => {});
+  }
+
+  setHeld(held) {
+    if (this.held === held) return;
+    this.held = held;
+    this._applyMic();
+    if (this._voice) this._voice.setMuted(this._silent());
+    this._notify();
   }
 
   toggleMic() {
     if (!this.localStream) return;
-    const track = this.localStream.getAudioTracks()[0];
-    if (!track) return;
-    track.enabled = !track.enabled;
-    this.micMuted = !track.enabled;
-    if (this.peer) this.platform.emit('call:mic-state', { to: this.peer.id, muted: this.micMuted }).catch(() => {});
+    this.micMuted = !this.micMuted;
+    this._applyMic();
     this._notify();
   }
 
   toggleDeafen() {
     this.deafened = !this.deafened;
-    if (this._voice) this._voice.setMuted(this.deafened);
+    if (this._voice) this._voice.setMuted(this._silent());
 
     // Deafening also mutes the mic (like Discord) — and un-deafening
     // restores whatever mute state the mic had right before, instead of
     // always force-unmuting someone who had muted themselves on purpose.
-    const track = this.localStream && this.localStream.getAudioTracks()[0];
-    if (track) {
-      if (this.deafened) {
-        this._micMutedBeforeDeafen = this.micMuted;
-        track.enabled = false;
-        this.micMuted = true;
-      } else {
-        track.enabled = !this._micMutedBeforeDeafen;
-        this.micMuted = this._micMutedBeforeDeafen;
-      }
-      if (this.peer) this.platform.emit('call:mic-state', { to: this.peer.id, muted: this.micMuted }).catch(() => {});
+    if (this.localStream) {
+      if (this.deafened) this._micMutedBeforeDeafen = this.micMuted;
+      this.micMuted = this.deafened || this._micMutedBeforeDeafen;
+      this._applyMic();
     }
     this._notify();
+  }
+
+  _silent() { return this.deafened || this.held; }
+
+  /** Makes the mic match what was chosen, and tells the other side. */
+  _applyMic() {
+    if (!this.localStream) return;
+    const muted = this.micMuted || this.held;
+    this.localStream.getAudioTracks().forEach((track) => { track.enabled = !muted; });
+    if (this.peer) this.platform.emit('call:mic-state', { to: this.peer.id, muted }).catch(() => {});
   }
 
   async toggleScreenShare() {
@@ -206,8 +237,8 @@ class CallManager {
   // ---- socket event handlers ----
 
   _onIncoming(fromUser) {
-    if (this.state !== 'idle') {
-      this.platform.emit('call:decline', { to: fromUser.id }).catch(() => {});
+    if (this.state !== 'idle' || this.otherCall()) {
+      this.platform.emit('call:decline', { to: fromUser.id, reason: 'busy' }).catch(() => {});
       return;
     }
     this.state = 'ringing';
@@ -217,15 +248,16 @@ class CallManager {
     this._notify();
   }
 
-  _onCancelled({ from }) {
-    if (this.state === 'ringing' && this.peer && this.peer.id === from) {
-      this.platform.toast('Chamada cancelada');
-      this._resetIdle();
-    }
+  _onCancelled({ from, reason }) {
+    if ((this.state !== 'ringing' && !this._answering) || this.peer.id !== from) return;
+    if (reason === 'answered') this.platform.toast('Você atendeu em outro aparelho');
+    else if (reason !== 'declined') this.platform.toast('Chamada cancelada');
+    this._forgetCall();
   }
 
   async _onAccepted({ from }) {
     if (this.state !== 'calling' || !this.peer || this.peer.id !== from) return;
+    const call = this._callNumber;
     clearTimeout(this._ringTimer);
     this.state = 'connected';
     this.connectedAt = Date.now();
@@ -235,27 +267,30 @@ class CallManager {
       await this._ensureLocalAudio();
       await this._createAndSendOffer();
     } catch (err) {
-      this.platform.toast('Falha ao conectar a chamada', 'err');
+      if (call !== this._callNumber) return;
+      this.platform.toast(callProblem(err, 'Falha ao conectar a chamada'), 'err');
       this.endCall();
     }
   }
 
-  _onDeclined({ from }) {
+  _onDeclined({ from, reason }) {
     if (this.state === 'calling' && this.peer && this.peer.id === from) {
-      this.platform.toast(`${this.peer.username} recusou a chamada`);
+      const { username } = this.peer;
+      this.platform.toast(reason === 'busy' ? `${username} está em outra chamada` : `${username} recusou a chamada`);
       this._resetIdle();
     }
   }
 
   async _onOffer({ from, sdp }) {
     if (!this.peer || this.peer.id !== from) return;
+    const call = this._callNumber;
     const firstTime = !this.pc;
     if (firstTime) {
       this._ensurePeerConnection();
       try {
         await this._ensureLocalAudio();
       } catch {
-        this.endCall();
+        if (call === this._callNumber) this.endCall();
         return;
       }
     }
@@ -290,9 +325,12 @@ class CallManager {
   _onRemoteEnd({ from }) {
     if (this.peer && this.peer.id === from) {
       this.platform.toast('Chamada encerrada');
-      this._cleanupLocal();
-      this._resetIdle();
+      this._forgetCall();
     }
+  }
+
+  _onReconnectAsked({ from }) {
+    if (this.peer && this.peer.id === from) this._restartIce();
   }
 
   _onRemoteScreenState({ from, sharing }) {
@@ -328,8 +366,8 @@ class CallManager {
         if (!this._voice) {
           const stream = new this.platform.rtc.MediaStream();
           stream.addTrack(event.track);
-          this._voice = this.platform.playVoice(this.peer.id, stream, { muted: this.deafened });
-          this._remoteSpeakingTracker = this.platform.trackSpeaking(stream);
+          this._voice = this.platform.playVoice(this.peer.id, stream, { muted: this._silent() });
+          this._remoteSpeakingTracker = this.platform.trackSpeaking(stream, () => event.receiver.getStats());
         } else {
           if (!this.remoteScreenStream) this.remoteScreenStream = new this.platform.rtc.MediaStream();
           this.remoteScreenStream.addTrack(event.track);
@@ -370,11 +408,17 @@ class CallManager {
 
   async _ensureLocalAudio() {
     if (this.localStream) return;
+    const call = this._callNumber;
     const stream = await this.platform.getMicrophone();
+    if (call !== this._callNumber) { // nobody would ever turn it off
+      stream.getTracks().forEach((t) => t.stop());
+      throw new Error('call_ended');
+    }
     this.localStream = stream;
-    stream.getAudioTracks().forEach((track) => this.pc.addTrack(track, stream));
+    stream.getAudioTracks().forEach((track) => { this._micSender = this.pc.addTrack(track, stream); });
     this.micMuted = false;
-    this._localSpeakingTracker = this.platform.trackSpeaking(stream);
+    if (this.held) this._applyMic();
+    this._localSpeakingTracker = this.platform.trackSpeaking(stream, () => this._micSender?.getStats());
   }
 
   async _createAndSendOffer() {
@@ -416,6 +460,7 @@ class CallManager {
     this.remoteScreenStream = null;
     this.remoteSharing = false;
     this.sharingLocal = false;
+    this._micSender = null;
     this._screenSender = null;
     this._screenAudioSender = null;
     this.micMuted = false;
@@ -425,9 +470,16 @@ class CallManager {
     this._iceQueue = [];
   }
 
+  _forgetCall() {
+    this._cleanupLocal();
+    this._resetIdle();
+  }
+
   _resetIdle() {
     clearTimeout(this._ringTimer);
+    this._callNumber += 1;
     this._isCaller = false;
+    this._answering = false;
     this.state = 'idle';
     this.peer = null;
     this.connectedAt = null;

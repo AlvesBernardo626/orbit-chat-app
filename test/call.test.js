@@ -113,3 +113,147 @@ test('changing the volume reaches the voice being played', async () => {
   ana.call.setRemoteVolume(0.3);
   assert.equal(ana.voices[0].volume, 0.3);
 });
+
+/** Holds the microphone of someone until the test lets it open. */
+function holdMicrophone(person) {
+  const stream = new FakeStream([new FakeTrack('audio')]);
+  let give;
+  person.nextMicrophone = () => new Promise((resolve) => { give = () => resolve(stream); });
+  return { track: stream.getAudioTracks()[0], open: async () => { give(); await settle(); } };
+}
+
+test('hanging up while the microphone is being asked for leaves it off', async () => {
+  const { ana, bia } = setup();
+  ana.call.startCall({ id: 'bia', username: 'bia' });
+  await settle();
+  const mic = holdMicrophone(bia);
+  bia.call.acceptIncoming();
+  await settle();
+  bia.call.endCall();
+  await mic.open();
+  assert.equal(mic.track.stopped, true);
+  assert.equal(bia.call.localStream, null);
+  assert.equal(bia.call.state, 'idle');
+  assert.deepEqual(bia.toasts, []);
+  assert.ok(!bia.sent.some((s) => s.event === 'call:accept'));
+});
+
+test('a caller who gives up while the microphone opens leaves it off too', async () => {
+  const { ana, bia } = setup();
+  const mic = holdMicrophone(ana);
+  ana.call.startCall({ id: 'bia', username: 'bia' });
+  await settle();
+  bia.call.acceptIncoming();
+  await settle();
+  ana.call.endCall();
+  await mic.open();
+  assert.equal(mic.track.stopped, true);
+  assert.equal(ana.call.localStream, null);
+  assert.deepEqual(ana.toasts, []);
+});
+
+test('answering a call that just ended says so and goes back to idle', async () => {
+  const { ana, bia } = setup();
+  ana.call.startCall({ id: 'bia', username: 'bia' });
+  await settle();
+  bia.refusals['call:accept'] = 'call_ended';
+  await bia.call.acceptIncoming();
+  assert.equal(bia.call.state, 'idle');
+  assert.equal(bia.call.localStream, null);
+  assert.deepEqual(bia.toasts, ['A chamada já tinha terminado']);
+  assert.ok(!bia.sent.some((s) => s.event === 'call:end')); // would decline a new call from the same person
+});
+
+test('a refused microphone says what is missing', async () => {
+  const { ana, bia } = setup();
+  ana.call.startCall({ id: 'bia', username: 'bia' });
+  await settle();
+  bia.nextMicrophone = async () => { throw Object.assign(new Error('x'), { name: 'NotAllowedError' }); };
+  await bia.call.acceptIncoming();
+  await settle();
+  assert.deepEqual(bia.toasts, ['O Orbit precisa do microfone para a chamada']);
+  assert.equal(ana.call.state, 'idle');
+});
+
+test('a busy friend is reported by name', async () => {
+  const { ana, bia } = setup();
+  ana.refusals['call:invite'] = 'busy';
+  await ana.call.startCall({ id: 'bia', username: 'bia' });
+  assert.equal(ana.call.state, 'idle');
+  delete ana.refusals['call:invite'];
+  bia.call.otherCall = () => true;
+  ana.call.startCall({ id: 'bia', username: 'bia' });
+  await settle();
+  assert.equal(ana.call.state, 'idle');
+  assert.deepEqual(ana.toasts, ['bia está em outra chamada', 'bia está em outra chamada']);
+});
+
+test('being in a call on another device is explained', async () => {
+  const { ana } = setup();
+  ana.refusals['call:invite'] = 'in_call_elsewhere';
+  await ana.call.startCall({ id: 'bia', username: 'bia' });
+  assert.deepEqual(ana.toasts, ['Você já está em uma chamada em outro aparelho']);
+});
+
+test('answered or declined on another device stops ringing', async () => {
+  const { bia } = setup();
+  for (const reason of ['answered', 'declined', undefined]) {
+    bia.deliver('call:incoming', { id: 'ana', username: 'ana' });
+    bia.deliver('call:cancelled', { from: 'ana', reason });
+    assert.equal(bia.call.state, 'idle');
+  }
+  assert.deepEqual(bia.toasts, ['Você atendeu em outro aparelho', 'Chamada cancelada']);
+});
+
+test('a call cancelled while it is being answered ends', async () => {
+  const { bia } = setup();
+  bia.deliver('call:incoming', { id: 'ana', username: 'ana' });
+  const mic = holdMicrophone(bia);
+  bia.call.acceptIncoming();
+  bia.deliver('call:cancelled', { from: 'ana' });
+  assert.equal(bia.call.state, 'idle');
+  await mic.open();
+  assert.equal(mic.track.stopped, true);
+  assert.deepEqual(bia.toasts, ['Chamada cancelada']);
+});
+
+test('either side can ask for a reconnection', async () => {
+  const { ana, bia } = await connected();
+  const offers = () => ana.sent.filter((s) => s.event === 'call:offer').length;
+  assert.equal(offers(), 1);
+  bia.call.reconnect();
+  await settle();
+  assert.equal(offers(), 2);
+  ana.call.reconnect();
+  await settle();
+  assert.equal(offers(), 3);
+  assert.ok(!bia.sent.some((s) => s.event === 'call:offer'));
+});
+
+test('a phone call silences both ways and restores what was there', async () => {
+  const { ana, bia } = await connected();
+  const track = ana.call.localStream.getAudioTracks()[0];
+  ana.call.setHeld(true);
+  await settle();
+  assert.deepEqual([track.enabled, ana.voices[0].muted, bia.call.remoteMicMuted], [false, true, true]);
+  assert.equal(ana.call.micMuted, false);
+  ana.call.setHeld(false);
+  await settle();
+  assert.deepEqual([track.enabled, ana.voices[0].muted, bia.call.remoteMicMuted], [true, false, false]);
+});
+
+test('a mic muted before or during a phone call stays muted after it', async () => {
+  const { ana, bia } = await connected();
+  const track = ana.call.localStream.getAudioTracks()[0];
+  ana.call.toggleMic();
+  ana.call.setHeld(true);
+  ana.call.setHeld(false);
+  assert.equal(track.enabled, false);
+  ana.call.setHeld(true);
+  ana.call.toggleMic();
+  assert.equal(track.enabled, false);
+  ana.call.setHeld(false);
+  await settle();
+  assert.equal(track.enabled, true);
+  assert.equal(bia.call.remoteMicMuted, false);
+});

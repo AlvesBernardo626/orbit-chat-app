@@ -74,7 +74,8 @@ class FakePeerConnection extends EventTarget {
 const RENAMED = { 'call:cancel': 'call:cancelled', 'call:accept': 'call:accepted', 'call:decline': 'call:declined' };
 
 /** Everyone named gets a `platform` for the call managers, all joined to the
- * same pretend server. Records what each side played, showed and sent. */
+ * same pretend server. Records what each side played, showed and sent;
+ * `refusals[event]` is the error the server answers with. */
 function createPlatforms(...names) {
   const people = new Map();
   const inCall = new Set();
@@ -87,8 +88,10 @@ function createPlatforms(...names) {
   const others = (id, list = people.keys()) => [...list].filter((other) => other !== id);
 
   async function request(from, event, payload) {
-    people.get(from).sent.push({ event, payload });
+    const person = people.get(from);
+    person.sent.push({ event, payload });
     await null;
+    if (person.refusals[event]) throw new Error(person.refusals[event]);
     const { to, groupId } = payload;
     switch (event) {
       case 'call:invite': deliver(to, 'call:incoming', user(from)); break;
@@ -117,7 +120,8 @@ function createPlatforms(...names) {
 
   for (const id of names) {
     const person = {
-      handlers: new Map(), sent: [], voices: [], toasts: [], connections: [],
+      handlers: new Map(), sent: [], voices: [], toasts: [], connections: [], refusals: {},
+      nextMicrophone: async () => new FakeStream([new FakeTrack('audio')]),
       nextScreen: async () => new FakeStream([new FakeTrack('video'), new FakeTrack('audio')]),
       deliver: (event, payload) => deliver(id, event, payload),
     };
@@ -137,7 +141,7 @@ function createPlatforms(...names) {
         RTCSessionDescription: class { constructor(description) { Object.assign(this, description); } },
         MediaStream: FakeStream,
       },
-      getMicrophone: async () => new FakeStream([new FakeTrack('audio')]),
+      getMicrophone: () => person.nextMicrophone(),
       captureScreen: () => person.nextScreen(),
       tuneShare: async () => {},
       playVoice: (userId, stream, { muted }) => {
