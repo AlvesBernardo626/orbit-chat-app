@@ -1,6 +1,6 @@
 # Orbit para Android — desenho
 
-Status: aguardando aprovação. Decisões marcadas com **[minha escolha]** são
+Status: aprovado em 25/12/2026. Decisões marcadas com **[minha escolha]** são
 propostas de quem escreveu; as marcadas com **[decidido]** vieram do dono do
 projeto.
 
