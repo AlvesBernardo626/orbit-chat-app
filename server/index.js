@@ -3,6 +3,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const { createDb, MAX_FILE_BYTES } = require('./db');
 const { getIceServers } = require('./turn');
+const { createCallRegistry } = require('./calls');
 const { SLOTS, parseImage, hashOf, toLight } = require('./media');
 const { PORT, STATUSES } = require('../shared/constants');
 
@@ -105,14 +106,18 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
   // other app gets the images embedded, as always.
   const isLight = (socket) => socket.handshake.auth.media === 'url';
 
-  function send(target, userId, event, payload) {
-    target.to(`user:${userId}`).except('light').emit(event, payload);
-    if (io.sockets.adapter.rooms.has(`user:${userId}:light`)) {
-      target.to(`user:${userId}:light`).emit(event, toLight(payload));
+  function send(target, room, event, payload) {
+    target.to(room).except('light').emit(event, payload);
+    if (io.sockets.adapter.rooms.has(`${room}:light`)) {
+      target.to(`${room}:light`).emit(event, toLight(payload));
     }
   }
 
-  const notify = (userId, event, payload) => send(io, userId, event, payload);
+  const notify = (userId, event, payload) => send(io, `user:${userId}`, event, payload);
+  /** `device` is one login session of someone: see server/calls.js. */
+  const notifyDevice = (device, event, payload) => send(io, `device:${device}`, event, payload);
+  const notifyOtherDevices = (userId, device, event, payload) => (
+    send(io.except(`device:${device}`), `user:${userId}`, event, payload));
 
   /** userId -> Set<socket.id> */
   const presence = new Map();
@@ -173,11 +178,22 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     };
   }
 
-  /** groupId -> Set<userId> currently connected to that group's active call */
-  const groupCallParticipants = new Map();
+  const calls = createCallRegistry({
+    // Someone talking may still hear the other side without the server, so
+    // only a call that was ringing needs to be called off.
+    onExpired: ({ from, to, answered }) => {
+      if (!answered) notify(to.userId, 'call:cancelled', { from: from.userId });
+    },
+  });
 
   function activeCallMemberIds(groupId) {
-    return groupCallParticipants.has(groupId) ? [...groupCallParticipants.get(groupId)] : [];
+    return calls.participants(groupId).map((p) => p.userId);
+  }
+
+  function tellGroupCall(groupId, event, payload) {
+    calls.participants(groupId).forEach((p) => {
+      if (p.userId !== payload.userId) notifyDevice(p.device, event, payload);
+    });
   }
 
   async function publicGroup(group) {
@@ -218,6 +234,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
 
   io.on('connection', (socket) => {
     let currentUserId = null;
+    let device = null;
 
     // Every request goes through here: whatever a client sends, and whatever
     // fails while handling it, must never take the server down for everyone.
@@ -237,12 +254,15 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
 
     /** Tells this person's other devices, not the one that is asking. */
     function toOwnDevices(event, payload) {
-      send(socket, currentUserId, event, payload);
+      send(socket, `user:${currentUserId}`, event, payload);
     }
 
-    async function joinSession(user) {
+    async function joinSession(user, token) {
       currentUserId = user.id;
-      socket.join(isLight(socket) ? [`user:${user.id}`, `user:${user.id}:light`, 'light'] : `user:${user.id}`);
+      device = db.sessionId(token);
+      calls.deviceBack(device);
+      const rooms = [`user:${user.id}`, `device:${device}`];
+      socket.join(isLight(socket) ? [...rooms, ...rooms.map((room) => `${room}:light`), 'light'] : rooms);
       if (!presence.has(user.id)) presence.set(user.id, new Set());
       presence.get(user.id).add(socket.id);
 
@@ -269,14 +289,14 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (result.error) return ack({ error: result.error });
       const token = await db.createSession(result.user.id);
       const recoveryCode = await db.createRecoveryCode(result.user.id);
-      ack({ ...(await joinSession(result.user)), token, recoveryCode });
+      ack({ ...(await joinSession(result.user, token)), token, recoveryCode });
     });
 
     handle('auth:login', async ({ username, password }, ack) => {
       const result = await db.authenticate({ username, password });
       if (result.error) return ack({ error: result.error });
       const token = await db.createSession(result.user.id);
-      ack({ ...(await joinSession(result.user)), token });
+      ack({ ...(await joinSession(result.user, token)), token });
     });
 
     // Silent relogin using the token saved locally after a previous
@@ -285,7 +305,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     handle('auth:session', async ({ token }, ack) => {
       const user = await db.getUserBySession(token);
       if (!user) return ack({ error: 'not_found' });
-      ack(await joinSession(user));
+      ack(await joinSession(user, token));
     });
 
     handle('auth:logout', async ({ token }, ack) => {
@@ -304,7 +324,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const others = await io.in(`user:${result.user.id}`).fetchSockets();
       others.forEach(({ id }) => io.sockets.sockets.get(id)?.conn.close());
       const token = await db.createSession(result.user.id);
-      ack({ ...(await joinSession(result.user)), token, recoveryCode: result.recoveryCode });
+      ack({ ...(await joinSession(result.user, token)), token, recoveryCode: result.recoveryCode });
     });
 
     handle('recovery:create', async ({ password }, ack) => {
@@ -502,11 +522,9 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const result = await db.deleteGroup(groupId, currentUserId);
       if (result.error) return ack({ error: result.error });
-      const participants = groupCallParticipants.get(groupId);
-      if (participants) {
-        participants.forEach((id) => notify(id, 'call:group-participant-left', { groupId, userId: id }));
-        groupCallParticipants.delete(groupId);
-      }
+      calls.participants(groupId).forEach((p) => (
+        notifyDevice(p.device, 'call:group-participant-left', { groupId, userId: p.userId })));
+      calls.closeGroup(groupId);
       result.group.members.forEach((id) => notify(id, 'group:deleted', { groupId }));
       ack({ ok: true });
     });
@@ -557,17 +575,41 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ messages: history });
     });
 
-    // --- Group call signaling (mesh: every participant connects to every other) ---
+    // --- Calls: one at a time per account, on one of its devices ---
+
+    /** Whether this device may start or join a call. Whatever it was in
+     * before is over: apps only ask for this when they are free. */
+    function makeRoom() {
+      const old = calls.clear(currentUserId, device);
+      if (old?.call) {
+        const { from, to, answered } = old.call;
+        const other = from.userId === currentUserId ? to : from;
+        if (answered) notifyDevice(other.device, 'call:end', { from: currentUserId });
+        else notify(other.userId, 'call:cancelled', { from: currentUserId });
+      } else if (old) {
+        tellGroupCall(old.groupId, 'call:group-participant-left', { groupId: old.groupId, userId: currentUserId });
+        broadcastGroupCallRoster(old.groupId).catch(() => {});
+      }
+      return !calls.busy(currentUserId);
+    }
+
+    // An empty list is what every version of the app takes as "stop ringing".
+    function stopRingingElsewhere(groupId) {
+      notifyOtherDevices(currentUserId, device, 'call:group-roster', { groupId, participantIds: [] });
+    }
+
+    // Group calls are a mesh: every participant connects to every other.
     handle('call:group-start', async ({ groupId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
       if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
-      if (!groupCallParticipants.has(groupId)) groupCallParticipants.set(groupId, new Set());
-      groupCallParticipants.get(groupId).add(currentUserId);
-      const caller = await db.getUserById(currentUserId);
-      const groupPayload = await publicGroup(group);
-      onlineGroupMembers(group, currentUserId).forEach((id) => {
-        notify(id, 'call:group-incoming', { group: groupPayload, from: publicUser(caller) });
+      const [groupPayload, caller] = await Promise.all([publicGroup(group), db.getUserById(currentUserId)]);
+      if (!makeRoom()) return ack({ error: 'in_call_elsewhere' });
+      calls.join(groupId, currentUserId, device, socket.id);
+      onlineGroupMembers(group, currentUserId).filter((id) => !calls.busy(id)).forEach((id) => {
+        notify(id, 'call:group-incoming', {
+          group: { ...groupPayload, activeCallMemberIds: activeCallMemberIds(groupId) }, from: publicUser(caller),
+        });
       });
       await broadcastGroupCallRoster(groupId);
       ack({ ok: true });
@@ -577,38 +619,45 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
       if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
-      if (!groupCallParticipants.has(groupId)) groupCallParticipants.set(groupId, new Set());
-      const participants = groupCallParticipants.get(groupId);
-      const existing = [...participants].filter((id) => id !== currentUserId);
-      participants.add(currentUserId);
-      const joiner = await db.getUserById(currentUserId);
-      existing.forEach((id) => {
-        notify(id, 'call:group-participant-joined', { groupId, user: publicUser(joiner) });
+      const members = new Map((await Promise.all(group.members.map((id) => db.getUserById(id)))).filter(Boolean).map((u) => [u.id, u]));
+      if (!makeRoom()) return ack({ error: 'in_call_elsewhere' });
+      const existing = activeCallMemberIds(groupId);
+      calls.join(groupId, currentUserId, device, socket.id);
+      const user = publicUser(members.get(currentUserId));
+      calls.participants(groupId).forEach((p) => {
+        if (p.userId !== currentUserId) notifyDevice(p.device, 'call:group-participant-joined', { groupId, user });
       });
+      stopRingingElsewhere(groupId);
       await broadcastGroupCallRoster(groupId);
-      const existingUsers = await Promise.all(existing.map((id) => db.getUserById(id)));
-      ack({ ok: true, participants: existingUsers.map(publicUser) });
+      ack({ ok: true, participants: existing.map((id) => publicUser(members.get(id))).filter(Boolean) });
+    });
+
+    handle('call:group-decline', async ({ groupId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
+      stopRingingElsewhere(groupId);
+      notifyOtherDevices(currentUserId, device, 'call:group-roster', { groupId, participantIds: activeCallMemberIds(groupId) });
+      ack({ ok: true });
     });
 
     handle('call:group-leave', async ({ groupId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
-      const participants = groupCallParticipants.get(groupId);
-      if (participants) {
-        participants.delete(currentUserId);
-        participants.forEach((id) => {
-          notify(id, 'call:group-participant-left', { groupId, userId: currentUserId });
-        });
-        if (participants.size === 0) groupCallParticipants.delete(groupId);
+      if (calls.leave(groupId, currentUserId, device)) {
+        tellGroupCall(groupId, 'call:group-participant-left', { groupId, userId: currentUserId });
+        await broadcastGroupCallRoster(groupId);
       }
-      await broadcastGroupCallRoster(groupId);
       ack({ ok: true });
     });
 
-    const groupRelay = (event) => async (payload, ack) => {
+    const inGroupCall = (groupId) => calls.participants(groupId)
+      .some((p) => p.userId === currentUserId && p.device === device);
+
+    const groupRelay = (event) => (payload, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const { groupId, to } = payload;
-      if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
-      notify(to, event, { ...payload, from: currentUserId });
+      if (!inGroupCall(groupId)) return ack({ error: 'not_in_call' });
+      const target = calls.participants(groupId).find((p) => p.userId === to);
+      if (target) notifyDevice(target.device, event, { ...payload, from: currentUserId });
       ack({ ok: true });
     };
     handle('call:group-offer', groupRelay('call:group-offer'));
@@ -617,60 +666,92 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
 
     handle('screenshare:group-state', ({ groupId, sharing }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
-      const participants = groupCallParticipants.get(groupId);
-      if (!participants || !participants.has(currentUserId)) return ack({ error: 'not_in_call' });
-      participants.forEach((id) => {
-        if (id !== currentUserId) notify(id, 'screenshare:group-state', { groupId, userId: currentUserId, sharing });
-      });
+      if (!inGroupCall(groupId)) return ack({ error: 'not_in_call' });
+      tellGroupCall(groupId, 'screenshare:group-state', { groupId, userId: currentUserId, sharing });
       ack({ ok: true });
     });
 
     handle('call:group-mic-state', ({ groupId, muted }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
-      const participants = groupCallParticipants.get(groupId);
-      if (!participants || !participants.has(currentUserId)) return ack({ error: 'not_in_call' });
-      participants.forEach((id) => {
-        if (id !== currentUserId) notify(id, 'call:group-mic-state', { groupId, userId: currentUserId, muted });
-      });
+      if (!inGroupCall(groupId)) return ack({ error: 'not_in_call' });
+      tellGroupCall(groupId, 'call:group-mic-state', { groupId, userId: currentUserId, muted });
       ack({ ok: true });
     });
 
-    // --- Call signaling (relay only) ---
-    const relay = (event) => async (payload, ack) => {
-      if (!currentUserId) return ack({ error: 'unauthorized' });
-      const { to } = payload;
-      if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
-      notify(to, event, { ...payload, from: currentUserId });
-      ack({ ok: true });
-    };
-
-    // call:invite is special-cased: the callee has no prior knowledge of the
-    // caller, so call:incoming must carry the caller's full public profile
-    // (id/username/tag/avatar), not just a bare id like every other relayed
-    // call:* event (whose payload the callee/caller already know how to map
-    // back to the peer they started the call with).
+    // --- 1:1 calls ---
+    // call:incoming carries the caller's whole profile, because the person
+    // being called may know nothing about them yet; every other event only
+    // says who it is `from`.
     handle('call:invite', async ({ to }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
-      const targetOnline = presence.has(to) && presence.get(to).size > 0;
-      if (!targetOnline) return ack({ error: 'offline' });
       const caller = await db.getUserById(currentUserId);
+      if (!makeRoom()) return ack({ error: 'in_call_elsewhere' });
+      if (calls.busy(to)) return ack({ error: 'busy' });
+      if (!presence.get(to)?.size) return ack({ error: 'offline' });
+      calls.invite({ userId: currentUserId, device }, to);
       notify(to, 'call:incoming', publicUser(caller));
       ack({ ok: true });
     });
 
-    handle('call:cancel', relay('call:cancelled'));
-    handle('call:accept', relay('call:accepted'));
-    handle('call:decline', relay('call:declined'));
+    handle('call:accept', (payload, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      const call = calls.answer(currentUserId, device, payload.to);
+      if (!call) return ack({ error: 'call_ended' });
+      notifyOtherDevices(currentUserId, device, 'call:cancelled', { from: call.from.userId, reason: 'answered' });
+      notifyDevice(call.from.device, 'call:accepted', { ...payload, from: currentUserId });
+      ack({ ok: true });
+    });
+
+    /** Signals of a call this server knows go to the device that is in it.
+     * Others may be from a call older than the server, so they go to friends
+     * everywhere; apps ignore what is not about their call. */
+    const relay = (event) => async (payload, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      const { to } = payload;
+      if (!calls.together(currentUserId, to) && !(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
+      const target = calls.route(currentUserId, device, to);
+      const signal = { ...payload, from: currentUserId };
+      if (target?.device) notifyDevice(target.device, event, signal);
+      else if (target) notify(to, event, signal);
+      ack({ ok: true });
+    };
+
+    const hangUp = (event) => {
+      const pass = relay(event);
+      return async (payload, ack) => {
+        if (!currentUserId) return ack({ error: 'unauthorized' });
+        const call = calls.finish(currentUserId, device, payload.to);
+        if (!call) return pass(payload, ack);
+        const { from, to, answered } = call;
+        const signal = { ...payload, from: currentUserId };
+        if (from.userId !== currentUserId) {
+          notifyDevice(from.device, event, signal);
+          if (!answered) notifyOtherDevices(currentUserId, device, 'call:cancelled', { from: from.userId, reason: 'declined' });
+        } else if (answered) {
+          notifyDevice(to.device, 'call:end', signal); // even if cancelled: the answer was on its way
+        } else {
+          notify(to.userId, 'call:cancelled', signal);
+        }
+        ack({ ok: true });
+      };
+    };
+
+    handle('call:cancel', hangUp('call:cancelled'));
+    handle('call:decline', hangUp('call:declined'));
+    handle('call:end', hangUp('call:end'));
     handle('call:offer', relay('call:offer'));
     handle('call:answer', relay('call:answer'));
     handle('call:ice-candidate', relay('call:ice-candidate'));
-    handle('call:end', relay('call:end'));
+    handle('call:reconnect', relay('call:reconnect'));
     handle('screenshare:state', relay('screenshare:state'));
     handle('call:mic-state', relay('call:mic-state'));
 
     handle('disconnect', async () => {
       if (!currentUserId) return;
+      if (!io.sockets.adapter.rooms.has(`device:${device}`)) calls.deviceGone(device);
+      const left = calls.dropSocket(socket.id);
+      left.forEach(({ groupId, userId }) => tellGroupCall(groupId, 'call:group-participant-left', { groupId, userId }));
       const set = presence.get(currentUserId);
       if (set) {
         set.delete(socket.id);
@@ -678,17 +759,9 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
           presence.delete(currentUserId);
           const user = await db.getUserById(currentUserId);
           if (user) await broadcastPresence(user);
-          for (const [groupId, participants] of groupCallParticipants) {
-            if (!participants.has(currentUserId)) continue;
-            participants.delete(currentUserId);
-            participants.forEach((id) => {
-              notify(id, 'call:group-participant-left', { groupId, userId: currentUserId });
-            });
-            if (participants.size === 0) groupCallParticipants.delete(groupId);
-            await broadcastGroupCallRoster(groupId);
-          }
         }
       }
+      for (const { groupId } of left) await broadcastGroupCallRoster(groupId);
     });
   });
 

@@ -196,6 +196,9 @@ async function createDb(mongoUri) {
     return token;
   }
 
+  /** Names a login session without giving away its token. */
+  const sessionId = (token) => hashToken(token);
+
   async function getUserBySession(token) {
     if (typeof token !== 'string') return null;
     const tokenHash = hashToken(token);
@@ -610,6 +613,7 @@ async function createDb(mongoUri) {
     resetPassword,
     createSession,
     getUserBySession,
+    sessionId,
     deleteSession,
     getUserById,
     getUserByUsernameTag,

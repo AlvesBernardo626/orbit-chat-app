@@ -50,3 +50,43 @@ test('a 1.6.1 client is not sent its own messages as received ones', async () =>
     assert.deepEqual(await there.of(event), [], event);
   }
 });
+
+test('a 1.7.0 client still calls, answers and hangs up with the same payloads', async () => {
+  const [ana, bia] = [open(), open()];
+  const { user: anaUser } = await register(ana, 'ana3');
+  const { user: biaUser } = await register(bia, 'bia3');
+  await befriend(ana, bia, biaUser);
+  const [atAna, atBia] = [record(ana), record(bia)];
+  assert.deepEqual(await call(ana, 'call:invite', { to: biaUser.id }), { ok: true });
+  assert.deepEqual(fields((await atBia.of('call:incoming'))[0]),
+    ['avatar', 'banner', 'createdAt', 'id', 'profileColor', 'status', 'statusMessage', 'tag', 'username']);
+  await call(bia, 'call:accept', { to: anaUser.id });
+  assert.deepEqual(await atAna.of('call:accepted'), [{ to: anaUser.id, from: biaUser.id }]);
+  await call(ana, 'call:offer', { to: biaUser.id, sdp: 'x' });
+  assert.deepEqual(await atBia.of('call:offer'), [{ to: biaUser.id, sdp: 'x', from: anaUser.id }]);
+  await call(ana, 'call:end', { to: biaUser.id });
+  assert.deepEqual(await atBia.of('call:end'), [{ to: biaUser.id, from: anaUser.id }]);
+
+  await call(ana, 'call:invite', { to: biaUser.id });
+  await call(ana, 'call:cancel', { to: biaUser.id });
+  assert.deepEqual(await atBia.of('call:cancelled'), [{ to: biaUser.id, from: anaUser.id }]);
+});
+
+test('a 1.7.0 client stops ringing when the phone answers', async () => {
+  const [pc, phone, bia] = [open(), open(), open()];
+  const { user } = await register(pc, 'ana4');
+  await call(phone, 'auth:login', { username: 'ana4', password: 'senha-teste' });
+  const { user: biaUser } = await register(bia, 'bia4');
+  await befriend(pc, bia, biaUser);
+  const atPc = record(pc);
+  await call(bia, 'call:invite', { to: user.id });
+  await call(phone, 'call:accept', { to: biaUser.id });
+  assert.equal((await atPc.of('call:cancelled'))[0].from, biaUser.id);
+  await call(bia, 'call:end', { to: user.id });
+
+  const { group } = await call(bia, 'group:create', { name: 'g', memberIds: [user.id] });
+  await call(bia, 'call:group-start', { groupId: group.id });
+  await call(phone, 'call:group-join', { groupId: group.id });
+  const rosters = (await atPc.of('call:group-roster')).map((r) => r.participantIds.length);
+  assert.deepEqual(rosters, [1, 0, 2]);
+});
