@@ -307,3 +307,15 @@ Samsung Galaxy A54 (SM-A546E), Android 16, instalado e medido por Wi-Fi.
 
 Em modo avião aparece "Sem internet. Tentando de novo..." e, ao voltar a
 conexão, o app avança sozinho (conferido pelo dono).
+
+## Revisão final
+
+Revisão independente de `main..ca3b123`: nada crítico nem importante; o app de PC
+mudou de estrutura sem mudar de comportamento. Pontos menores, para depois:
+
+- `DiagnosticsScreen.js` (só em desenvolvimento): parar o teste no meio de uma
+  leitura pode deixar o botão preso em "Parar teste", e dois toques rápidos em
+  "Começar teste" iniciam dois testes. Reabrir o app resolve.
+- Etapa 4: a versão final ainda está configurada com a chave pública de testes do
+  React Native. Trocar pela chave do Orbit antes de distribuir.
+- `ORBIT_SERVER_URL` também vale no app de PC instalado, se alguém a definir.
