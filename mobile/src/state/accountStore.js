@@ -60,6 +60,19 @@ export function createAccountStore({ emit, on }) {
       set({ me: user, friends, incoming, outgoing });
       await refreshGroups().catch(() => {});
     },
+    saveProfile: (patch) => ask('profile:update', patch, ({ user }) => set({ me: user })),
+    /** Shown at once; goes back if the server refuses. */
+    async setStatus(status) {
+      const mine = account;
+      const before = state.me.status;
+      set({ me: { ...state.me, status } });
+      try {
+        await ask('status:update', { status });
+      } catch (err) {
+        if (mine === account && state.me.status === status) set({ me: { ...state.me, status: before } });
+        throw err;
+      }
+    },
     /** "name#0000"; refuses with 'bad_format' or the server's reason. */
     async addFriend(raw) {
       const wanted = parseFriendTag(raw);

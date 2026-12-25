@@ -4,12 +4,17 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Icon } from './components/Icon';
 import { AddFriendScreen } from './screens/AddFriendScreen';
 import { ChatScreen } from './screens/ChatScreen';
+import { ColorScreen } from './screens/ColorScreen';
 import { ConversationsScreen } from './screens/ConversationsScreen';
+import { DiagnosticsScreen } from './screens/DiagnosticsScreen';
+import { EditProfileScreen } from './screens/EditProfileScreen';
 import { FriendsScreen } from './screens/FriendsScreen';
 import { GroupScreen } from './screens/GroupScreen';
 import { ImageScreen } from './screens/ImageScreen';
+import { NewCodeScreen } from './screens/NewCodeScreen';
 import { NewGroupScreen } from './screens/NewGroupScreen';
 import { PersonScreen } from './screens/PersonScreen';
+import { YouScreen } from './screens/YouScreen';
 import { useApp } from './state/AppContext';
 import { tabBadges } from './state/conversations';
 import { useStore } from './state/useStore';
@@ -45,6 +50,7 @@ function Home() {
     >
       <Tabs.Screen name="Conversas" component={ConversationsScreen} options={{ ...tab('chat'), tabBarBadge: badges.conversations }} />
       <Tabs.Screen name="Amigos" component={FriendsScreen} options={{ ...tab('people'), tabBarBadge: badges.friends }} />
+      <Tabs.Screen name="Você" component={YouScreen} options={tab('person')} />
     </Tabs.Navigator>
   );
 }
@@ -59,6 +65,10 @@ export function Navigation() {
         <Stack.Screen name="Pessoa" component={PersonScreen} />
         <Stack.Screen name="NovoGrupo" component={NewGroupScreen} />
         <Stack.Screen name="Grupo" component={GroupScreen} />
+        <Stack.Screen name="EditarPerfil" component={EditProfileScreen} />
+        <Stack.Screen name="Cor" component={ColorScreen} />
+        <Stack.Screen name="NovoCodigo" component={NewCodeScreen} />
+        {__DEV__ && <Stack.Screen name="Diagnostico" component={DiagnosticsScreen} options={{ headerShown: true, title: 'Diagnóstico' }} />}
         <Stack.Screen name="Imagem" component={ImageScreen} options={{ animation: 'fade' }} />
       </Stack.Navigator>
     </NavigationContainer>
