@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- react-native-webrtc looks this up by name for the screen sharing
+     notification; Android closes the app if it is missing. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="512" android:viewportHeight="512">
+    <group android:rotation="-24" android:pivotX="256" android:pivotY="256">
+        <path android:pathData="M144,256a112,112 0,1 1,224 0a112,112 0,1 1,-224 0" android:fillColor="#ffffff" />
+        <path android:pathData="M58,256a198,66 0,0 0,396 0"
+            android:strokeColor="#ffffff" android:strokeWidth="34" android:strokeLineCap="round" />
+    </group>
+</vector>

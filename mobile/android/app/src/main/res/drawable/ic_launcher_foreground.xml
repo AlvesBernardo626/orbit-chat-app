@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The planet of build/icon.svg, inside the area every launcher shows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.155" android:scaleY="0.155" android:translateX="14.32" android:translateY="14.32">
+        <group android:rotation="-24" android:pivotX="256" android:pivotY="256">
+            <path android:pathData="M58,256a198,66 0,0 1,396 0"
+                android:strokeColor="#a78bfa" android:strokeAlpha="0.5" android:strokeWidth="22" android:strokeLineCap="round" />
+            <path android:pathData="M144,256a112,112 0,1 1,224 0a112,112 0,1 1,-224 0">
+                <aapt:attr name="android:fillColor">
+                    <gradient android:type="linear" android:startX="144" android:startY="144" android:endX="368" android:endY="368">
+                        <item android:offset="0" android:color="#c4b2ff" />
+                        <item android:offset="0.55" android:color="#8b4ff5" />
+                        <item android:offset="1" android:color="#5b21b6" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+            <path android:pathData="M58,256a198,66 0,0 0,396 0"
+                android:strokeColor="#edebf5" android:strokeWidth="22" android:strokeLineCap="round" />
+            <path android:pathData="M414,226a24,24 0,1 1,48 0a24,24 0,1 1,-48 0" android:fillColor="#edebf5" />
+        </group>
+    </group>
+</vector>

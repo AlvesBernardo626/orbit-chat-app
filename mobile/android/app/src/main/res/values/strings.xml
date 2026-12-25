@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Orbit</string>
+    <!-- These replace the English texts of react-native-webrtc. -->
+    <string name="media_projection_notification_title">Transmitindo a tela</string>
+    <string name="media_projection_notification_text">Sua tela está sendo transmitida pelo Orbit.</string>
+    <string name="ongoing_notification_channel_name">Transmissão de tela</string>
+</resources>
