@@ -90,9 +90,10 @@ async function openWindow(index, token) {
   const modules = JSON.stringify(page.url.replace(/index\.html.*/, 'js/'));
   await run(`(async () => {
     const base = ${modules};
-    window.one = (await import(base + 'call.js')).callManager;
-    window.many = (await import(base + 'groupCall.js')).groupCallManager;
-    window.net = (await import(base + 'services.js')).socket;
+    const services = await import(base + 'services.js');
+    window.one = services.callManager;
+    window.many = services.groupCallManager;
+    window.net = services.socket;
     const received = async (pc, kind) => {
       let bytes = 0;
       (await pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === kind) bytes += s.bytesReceived; });

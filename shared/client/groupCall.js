@@ -1,14 +1,9 @@
-import { emit, on, socket, iceServers } from './services.js';
-import { toast } from './ui.js';
-import { SpeakingTracker } from './audioLevel.js';
-import { getStoredVolume } from './volume.js';
-import { watchPeer } from '../../shared/client/peerWatch.js';
-import { captureScreen, tuneShare } from './platform.js';
-
-function clampVolume(v) { return Math.min(1, Math.max(0, v)); }
+import { watchPeer } from './peerWatch.js';
 
 class GroupCallManager {
-  constructor() {
+  /** @param platform what each app provides: see renderer/js/services.js */
+  constructor(platform) {
+    this.platform = platform;
     this.state = 'idle'; // idle | ringing | connected
     this.groupId = null;
     this.group = null;
@@ -20,7 +15,7 @@ class GroupCallManager {
     this.sharingLocal = false;
     this.localScreenStream = null;
     this._localSpeakingTracker = null;
-    /** peerId -> { pc, user, remoteAudioStream, remoteScreenStream, screenSender, iceQueue, speakingTracker } */
+    /** peerId -> { pc, user, voice, remoteScreenStream, screenSender, iceQueue, speakingTracker } */
     this.peers = new Map();
     /** peerId -> candidate[] — ICE candidates that arrived before _ensurePeer()
      * ran for that peer (a real race in a mesh: a peer's onicecandidate can
@@ -35,15 +30,15 @@ class GroupCallManager {
   _notify() { this._listeners.forEach((fn) => fn(this)); }
 
   _bindSocket() {
-    on('call:group-incoming', (payload) => this._onIncoming(payload));
-    on('call:group-participant-joined', (payload) => this._onParticipantJoined(payload));
-    on('call:group-participant-left', (payload) => this._onParticipantLeft(payload));
-    on('call:group-offer', (payload) => this._onOffer(payload));
-    on('call:group-answer', (payload) => this._onAnswer(payload));
-    on('call:group-ice-candidate', (payload) => this._onIceCandidate(payload));
-    on('call:group-roster', (payload) => this._onRoster(payload));
-    on('screenshare:group-state', (payload) => this._onRemoteScreenState(payload));
-    on('call:group-mic-state', (payload) => this._onRemoteMicState(payload));
+    this.platform.on('call:group-incoming', (payload) => this._onIncoming(payload));
+    this.platform.on('call:group-participant-joined', (payload) => this._onParticipantJoined(payload));
+    this.platform.on('call:group-participant-left', (payload) => this._onParticipantLeft(payload));
+    this.platform.on('call:group-offer', (payload) => this._onOffer(payload));
+    this.platform.on('call:group-answer', (payload) => this._onAnswer(payload));
+    this.platform.on('call:group-ice-candidate', (payload) => this._onIceCandidate(payload));
+    this.platform.on('call:group-roster', (payload) => this._onRoster(payload));
+    this.platform.on('screenshare:group-state', (payload) => this._onRemoteScreenState(payload));
+    this.platform.on('call:group-mic-state', (payload) => this._onRemoteMicState(payload));
   }
 
   async startGroupCall(group) {
@@ -55,9 +50,9 @@ class GroupCallManager {
     this._notify();
     try {
       await this._ensureLocalAudio();
-      await emit('call:group-start', { groupId: group.id });
+      await this.platform.emit('call:group-start', { groupId: group.id });
     } catch (err) {
-      toast('Não foi possível iniciar a chamada em grupo', 'err');
+      this.platform.toast('Não foi possível iniciar a chamada em grupo', 'err');
       this.leaveCall();
     }
   }
@@ -91,13 +86,13 @@ class GroupCallManager {
       await this._ensureLocalAudio();
       await this._connectToParticipants(groupId);
     } catch (err) {
-      toast('Não foi possível entrar na chamada em grupo', 'err');
+      this.platform.toast('Não foi possível entrar na chamada em grupo', 'err');
       this.leaveCall();
     }
   }
 
   async _connectToParticipants(groupId) {
-    const res = await emit('call:group-join', { groupId });
+    const res = await this.platform.emit('call:group-join', { groupId });
     for (const user of res.participants || []) {
       const entry = this._ensurePeer(user);
       entry.isOfferer = true;
@@ -118,19 +113,19 @@ class GroupCallManager {
     this._orphanIceCandidates.clear();
     this._notify();
     try {
-      await emit('call:group-leave', { groupId });
+      await this.platform.emit('call:group-leave', { groupId });
       if (this.groupId !== groupId) return;
       await this._connectToParticipants(groupId);
       this._broadcastMicState();
-      if (this.sharingLocal) emit('screenshare:group-state', { groupId, sharing: true }).catch(() => {});
+      if (this.sharingLocal) this.platform.emit('screenshare:group-state', { groupId, sharing: true }).catch(() => {});
     } catch (err) {
-      toast('Não foi possível voltar para a chamada em grupo', 'err');
+      this.platform.toast('Não foi possível voltar para a chamada em grupo', 'err');
       this.leaveCall();
     }
   }
 
   leaveCall() {
-    if (this.groupId) emit('call:group-leave', { groupId: this.groupId }).catch(() => {});
+    if (this.groupId) this.platform.emit('call:group-leave', { groupId: this.groupId }).catch(() => {});
     this._cleanupAll();
     this._resetIdle();
   }
@@ -148,7 +143,7 @@ class GroupCallManager {
   toggleDeafen() {
     this.deafened = !this.deafened;
     this.peers.forEach((entry) => {
-      if (entry.audioEl) entry.audioEl.muted = this.deafened;
+      if (entry.voice) entry.voice.setMuted(this.deafened);
     });
 
     // Deafening also mutes the mic (like Discord) — and un-deafening
@@ -170,7 +165,7 @@ class GroupCallManager {
   }
 
   _broadcastMicState() {
-    if (this.groupId) emit('call:group-mic-state', { groupId: this.groupId, muted: this.micMuted }).catch(() => {});
+    if (this.groupId) this.platform.emit('call:group-mic-state', { groupId: this.groupId, muted: this.micMuted }).catch(() => {});
   }
 
   async toggleScreenShare() {
@@ -178,13 +173,13 @@ class GroupCallManager {
     if (this.sharingLocal) {
       this._stopScreenShareLocal();
       for (const peerId of this.peers.keys()) await this._createAndSendOffer(peerId);
-      emit('screenshare:group-state', { groupId: this.groupId, sharing: false }).catch(() => {});
+      this.platform.emit('screenshare:group-state', { groupId: this.groupId, sharing: false }).catch(() => {});
       this._notify();
       return;
     }
     try {
       const { groupId } = this;
-      const stream = await captureScreen();
+      const stream = await this.platform.captureScreen();
       const track = stream.getVideoTracks()[0];
       if (!track) return;
       if (this.state !== 'connected' || this.groupId !== groupId) { // left while choosing a screen
@@ -203,10 +198,10 @@ class GroupCallManager {
         if (this.sharingLocal) this.toggleScreenShare();
       };
       for (const peerId of this.peers.keys()) await this._createAndSendOffer(peerId);
-      emit('screenshare:group-state', { groupId: this.groupId, sharing: true }).catch(() => {});
+      this.platform.emit('screenshare:group-state', { groupId: this.groupId, sharing: true }).catch(() => {});
       this._notify();
     } catch (err) {
-      if (err.name !== 'NotAllowedError') toast('Não foi possível compartilhar a tela. Tente sem o som do computador.', 'err');
+      if (err.name !== 'NotAllowedError') this.platform.toast('Não foi possível compartilhar a tela. Tente sem o som do computador.', 'err');
     }
   }
 
@@ -248,16 +243,7 @@ class GroupCallManager {
 
   setPeerVolume(peerId, volume) {
     const entry = this.peers.get(peerId);
-    if (entry && entry.audioEl) entry.audioEl.volume = clampVolume(volume);
-  }
-
-  // The screenshare <video> element is (re)created by the renderer on every
-  // render, so there's no stored reference here — the renderer re-applies
-  // the stored volume itself each time. This is only for a live slider drag
-  // while that element is already mounted and showing this peer's share.
-  setPeerShareVolume(volume) {
-    const videoEl = document.getElementById('screenshare-video');
-    if (videoEl) videoEl.volume = clampVolume(volume);
+    if (entry && entry.voice) entry.voice.setVolume(volume);
   }
 
   // ---- socket handlers ----
@@ -278,7 +264,7 @@ class GroupCallManager {
   // Share upload is split between viewers, so it changes as people come and go.
   _tuneShares() {
     return Promise.all([...this.peers.values()].map((entry) => (
-      tuneShare(entry.screenSender, entry.screenAudioSender, this.peers.size))));
+      this.platform.tuneShare(entry.screenSender, entry.screenAudioSender, this.peers.size))));
   }
 
   async _onParticipantJoined({ groupId, user }) {
@@ -312,11 +298,11 @@ class GroupCallManager {
       entry = this._ensurePeer({ id: from });
       await this._addLocalTracks(entry);
     }
-    await entry.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await entry.pc.setRemoteDescription(new this.platform.rtc.RTCSessionDescription(sdp));
     await this._flushIceQueue(entry);
     const answer = await entry.pc.createAnswer();
     await entry.pc.setLocalDescription(answer);
-    await emit('call:group-answer', { groupId: this.groupId, to: from, sdp: entry.pc.localDescription }).catch(() => {});
+    await this.platform.emit('call:group-answer', { groupId: this.groupId, to: from, sdp: entry.pc.localDescription }).catch(() => {});
     this._notify();
   }
 
@@ -325,7 +311,7 @@ class GroupCallManager {
     const entry = this.peers.get(from);
     if (!entry) return;
     if (entry.pc.signalingState !== 'have-local-offer') return; // answers an offer already replaced
-    await entry.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await entry.pc.setRemoteDescription(new this.platform.rtc.RTCSessionDescription(sdp));
     await this._flushIceQueue(entry);
   }
 
@@ -371,11 +357,11 @@ class GroupCallManager {
       entry.user = { ...entry.user, ...user };
       return entry;
     }
-    const pc = new RTCPeerConnection({ iceServers: iceServers.get() });
-    entry = { pc, user, iceQueue: [], remoteAudioStream: null, remoteScreenStream: null, remoteSharing: false, micMuted: false, screenSender: null, screenAudioSender: null, audioEl: null, speakingTracker: null, isOfferer: false, stopWatching: null };
+    const pc = new this.platform.rtc.RTCPeerConnection({ iceServers: this.platform.getIceServers() });
+    entry = { pc, user, iceQueue: [], voice: null, remoteScreenStream: null, remoteSharing: false, micMuted: false, screenSender: null, screenAudioSender: null, speakingTracker: null, isOfferer: false, stopWatching: null };
     pc.onicecandidate = (event) => {
       if (event.candidate) {
-        emit('call:group-ice-candidate', { groupId: this.groupId, to: user.id, candidate: event.candidate }).catch(() => {});
+        this.platform.emit('call:group-ice-candidate', { groupId: this.groupId, to: user.id, candidate: event.candidate }).catch(() => {});
       }
     };
     // Only the side that made the first offer restarts, so the two never
@@ -383,12 +369,12 @@ class GroupCallManager {
     entry.stopWatching = watchPeer(pc, {
       onTrouble: () => {},
       onRestart: () => {
-        if (!entry.isOfferer || !socket.connected) return;
+        if (!entry.isOfferer || !this.platform.socket.connected) return;
         pc.restartIce();
         this._createAndSendOffer(user.id).catch(() => {});
       },
       onRecovered: () => {},
-      onLost: () => toast(`Sem conexão com ${entry.user.username || 'um participante'}`, 'err'),
+      onLost: () => this.platform.toast(`Sem conexão com ${entry.user.username || 'um participante'}`, 'err'),
     });
     pc.ontrack = (event) => {
       if (event.track.kind === 'audio') {
@@ -396,27 +382,18 @@ class GroupCallManager {
         // possible to start — so the first audio track from a peer is
         // always their mic, and anything after that is their shared
         // screen's own sound, bundled into remoteScreenStream so it plays
-        // through the same <video> element as the screen video.
-        if (!entry.remoteAudioStream) {
-          entry.remoteAudioStream = new MediaStream();
-          entry.remoteAudioStream.addTrack(event.track);
-          if (!entry.audioEl) {
-            const audioEl = document.createElement('audio');
-            audioEl.autoplay = true;
-            audioEl.muted = this.deafened;
-            audioEl.volume = clampVolume(getStoredVolume(user.id));
-            document.body.appendChild(audioEl);
-            entry.audioEl = audioEl;
-          }
-          entry.audioEl.srcObject = entry.remoteAudioStream;
-          entry.audioEl.play().catch(() => {});
-          entry.speakingTracker = new SpeakingTracker(entry.remoteAudioStream);
+        // together with the screen video.
+        if (!entry.voice) {
+          const stream = new this.platform.rtc.MediaStream();
+          stream.addTrack(event.track);
+          entry.voice = this.platform.playVoice(user.id, stream, { muted: this.deafened });
+          entry.speakingTracker = this.platform.trackSpeaking(stream);
         } else {
-          if (!entry.remoteScreenStream) entry.remoteScreenStream = new MediaStream();
+          if (!entry.remoteScreenStream) entry.remoteScreenStream = new this.platform.rtc.MediaStream();
           entry.remoteScreenStream.addTrack(event.track);
         }
       } else if (event.track.kind === 'video') {
-        if (!entry.remoteScreenStream) entry.remoteScreenStream = new MediaStream();
+        if (!entry.remoteScreenStream) entry.remoteScreenStream = new this.platform.rtc.MediaStream();
         entry.remoteScreenStream.addTrack(event.track);
         entry.remoteSharing = true;
         event.track.onended = () => {
@@ -451,9 +428,9 @@ class GroupCallManager {
 
   async _ensureLocalAudio() {
     if (this.localStream) return;
-    this.localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    this.localStream = await this.platform.getMicrophone();
     this.micMuted = false;
-    this._localSpeakingTracker = new SpeakingTracker(this.localStream);
+    this._localSpeakingTracker = this.platform.trackSpeaking(this.localStream);
   }
 
   async _createAndSendOffer(peerId) {
@@ -461,7 +438,7 @@ class GroupCallManager {
     if (!entry) return;
     const offer = await entry.pc.createOffer();
     await entry.pc.setLocalDescription(offer);
-    await emit('call:group-offer', { groupId: this.groupId, to: peerId, sdp: entry.pc.localDescription }).catch(() => {});
+    await this.platform.emit('call:group-offer', { groupId: this.groupId, to: peerId, sdp: entry.pc.localDescription }).catch(() => {});
   }
 
   async _flushIceQueue(entry) {
@@ -475,10 +452,7 @@ class GroupCallManager {
   _teardownPeer(entry) {
     if (entry.stopWatching) entry.stopWatching();
     try { entry.pc.close(); } catch { /* ignore */ }
-    if (entry.audioEl) {
-      entry.audioEl.srcObject = null;
-      entry.audioEl.remove();
-    }
+    if (entry.voice) entry.voice.stop();
     if (entry.speakingTracker) entry.speakingTracker.stop();
   }
 
@@ -511,4 +485,4 @@ class GroupCallManager {
   }
 }
 
-export const groupCallManager = new GroupCallManager();
+export { GroupCallManager };

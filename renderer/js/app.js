@@ -1,12 +1,10 @@
-import { emit, on, socket, connection, iceServers } from './services.js';
-import { callManager } from './call.js';
-import { groupCallManager } from './groupCall.js';
+import { emit, on, socket, connection, iceServers, callManager, groupCallManager } from './services.js';
 import { getStoredVolume, setStoredVolume, getStoredShareVolume, setStoredShareVolume } from './volume.js';
 import {
   escapeHtml, linkifyHtml, initials, avatarStyle, bannerStyle, statusLabel, statusDotClass,
   formatTime, formatDayTime, formatJoinDate, toast, el,
 } from './ui.js';
-import { getStoredQuality, setStoredQuality } from './platform.js';
+import { getStoredQuality, setStoredQuality, setShareVolume } from './platform.js';
 import { EMOJI_CATEGORIES } from './emojiData.js';
 import { ColorWheel } from './colorWheel.js';
 
@@ -1071,10 +1069,10 @@ function wireStaticHandlers() {
 function applyLiveVolume(userId, volume, mode) {
   if (mode === 'share') {
     if (callManager.state !== 'idle' && callManager.peer && callManager.peer.id === userId) {
-      callManager.setRemoteShareVolume(volume);
+      setShareVolume(volume);
     }
     if (groupCallManager.state !== 'idle') {
-      groupCallManager.setPeerShareVolume(volume);
+      setShareVolume(volume);
     }
     return;
   }

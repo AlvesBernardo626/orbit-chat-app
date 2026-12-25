@@ -1,18 +1,13 @@
-import { emit, on, socket, iceServers } from './services.js';
-import { toast } from './ui.js';
-import { SpeakingTracker } from './audioLevel.js';
-import { getStoredVolume } from './volume.js';
-import { watchPeer } from '../../shared/client/peerWatch.js';
-import { captureScreen, tuneShare } from './platform.js';
+import { watchPeer } from './peerWatch.js';
 
 const NO_ANSWER_MS = 45000;
 // Longer than the caller waits, so it only matters if the caller vanished.
 const RINGING_MS = 55000;
 
-function clampVolume(v) { return Math.min(1, Math.max(0, v)); }
-
 class CallManager {
-  constructor() {
+  /** @param platform what each app provides: see renderer/js/services.js */
+  constructor(platform) {
+    this.platform = platform;
     this.state = 'idle'; // idle | calling | ringing | connected
     this.peer = null;
     this.connectedAt = null;
@@ -28,7 +23,7 @@ class CallManager {
     this.remoteScreenStream = null;
     this._screenSender = null;
     this._screenAudioSender = null;
-    this._remoteAudioStream = null;
+    this._voice = null;
     this._localSpeakingTracker = null;
     this._remoteSpeakingTracker = null;
     this._iceQueue = [];
@@ -43,16 +38,16 @@ class CallManager {
   _notify() { this._listeners.forEach((fn) => fn(this)); }
 
   _bindSocket() {
-    on('call:incoming', (payload) => this._onIncoming(payload));
-    on('call:cancelled', (payload) => this._onCancelled(payload));
-    on('call:accepted', (payload) => this._onAccepted(payload));
-    on('call:declined', (payload) => this._onDeclined(payload));
-    on('call:offer', (payload) => this._onOffer(payload));
-    on('call:answer', (payload) => this._onAnswer(payload));
-    on('call:ice-candidate', (payload) => this._onIceCandidate(payload));
-    on('call:end', (payload) => this._onRemoteEnd(payload));
-    on('screenshare:state', (payload) => this._onRemoteScreenState(payload));
-    on('call:mic-state', (payload) => this._onRemoteMicState(payload));
+    this.platform.on('call:incoming', (payload) => this._onIncoming(payload));
+    this.platform.on('call:cancelled', (payload) => this._onCancelled(payload));
+    this.platform.on('call:accepted', (payload) => this._onAccepted(payload));
+    this.platform.on('call:declined', (payload) => this._onDeclined(payload));
+    this.platform.on('call:offer', (payload) => this._onOffer(payload));
+    this.platform.on('call:answer', (payload) => this._onAnswer(payload));
+    this.platform.on('call:ice-candidate', (payload) => this._onIceCandidate(payload));
+    this.platform.on('call:end', (payload) => this._onRemoteEnd(payload));
+    this.platform.on('screenshare:state', (payload) => this._onRemoteScreenState(payload));
+    this.platform.on('call:mic-state', (payload) => this._onRemoteMicState(payload));
   }
 
   async startCall(peerUser) {
@@ -61,21 +56,21 @@ class CallManager {
     this.peer = peerUser;
     this._isCaller = true;
     this._ringTimer = setTimeout(() => {
-      toast(`${peerUser.username} não atendeu`);
+      this.platform.toast(`${peerUser.username} não atendeu`);
       this.cancelOutgoing();
     }, NO_ANSWER_MS);
     this._notify();
     try {
-      await emit('call:invite', { to: peerUser.id });
+      await this.platform.emit('call:invite', { to: peerUser.id });
     } catch (err) {
-      toast(err.message === 'offline' ? `${peerUser.username} está offline` : 'Não foi possível iniciar a chamada', 'err');
+      this.platform.toast(err.message === 'offline' ? `${peerUser.username} está offline` : 'Não foi possível iniciar a chamada', 'err');
       this._resetIdle();
     }
   }
 
   cancelOutgoing() {
     if (this.state !== 'calling' || !this.peer) return;
-    emit('call:cancel', { to: this.peer.id }).catch(() => {});
+    this.platform.emit('call:cancel', { to: this.peer.id }).catch(() => {});
     this._resetIdle();
   }
 
@@ -89,21 +84,21 @@ class CallManager {
     try {
       this._ensurePeerConnection();
       await this._ensureLocalAudio();
-      await emit('call:accept', { to: peerId });
+      await this.platform.emit('call:accept', { to: peerId });
     } catch (err) {
-      toast('Não foi possível entrar na chamada', 'err');
+      this.platform.toast('Não foi possível entrar na chamada', 'err');
       this.endCall();
     }
   }
 
   declineIncoming() {
     if (this.state !== 'ringing' || !this.peer) return;
-    emit('call:decline', { to: this.peer.id }).catch(() => {});
+    this.platform.emit('call:decline', { to: this.peer.id }).catch(() => {});
     this._resetIdle();
   }
 
   endCall() {
-    if (this.peer) emit('call:end', { to: this.peer.id }).catch(() => {});
+    if (this.peer) this.platform.emit('call:end', { to: this.peer.id }).catch(() => {});
     this._cleanupLocal();
     this._resetIdle();
   }
@@ -114,14 +109,13 @@ class CallManager {
     if (!track) return;
     track.enabled = !track.enabled;
     this.micMuted = !track.enabled;
-    if (this.peer) emit('call:mic-state', { to: this.peer.id, muted: this.micMuted }).catch(() => {});
+    if (this.peer) this.platform.emit('call:mic-state', { to: this.peer.id, muted: this.micMuted }).catch(() => {});
     this._notify();
   }
 
   toggleDeafen() {
     this.deafened = !this.deafened;
-    const audioEl = document.getElementById('remote-audio');
-    if (audioEl) audioEl.muted = this.deafened;
+    if (this._voice) this._voice.setMuted(this.deafened);
 
     // Deafening also mutes the mic (like Discord) — and un-deafening
     // restores whatever mute state the mic had right before, instead of
@@ -136,7 +130,7 @@ class CallManager {
         track.enabled = !this._micMutedBeforeDeafen;
         this.micMuted = this._micMutedBeforeDeafen;
       }
-      if (this.peer) emit('call:mic-state', { to: this.peer.id, muted: this.micMuted }).catch(() => {});
+      if (this.peer) this.platform.emit('call:mic-state', { to: this.peer.id, muted: this.micMuted }).catch(() => {});
     }
     this._notify();
   }
@@ -146,13 +140,13 @@ class CallManager {
     if (this.sharingLocal) {
       this._stopScreenShareLocal();
       await this._renegotiate();
-      emit('screenshare:state', { to: this.peer.id, sharing: false }).catch(() => {});
+      this.platform.emit('screenshare:state', { to: this.peer.id, sharing: false }).catch(() => {});
       this._notify();
       return;
     }
     try {
       const { pc } = this;
-      const stream = await captureScreen();
+      const stream = await this.platform.captureScreen();
       const track = stream.getVideoTracks()[0];
       if (!track) return;
       if (!pc || this.pc !== pc) { // the call ended while choosing a screen
@@ -164,15 +158,15 @@ class CallManager {
       this._screenSender = this.pc.addTrack(track, stream);
       const audioTrack = stream.getAudioTracks()[0];
       if (audioTrack) this._screenAudioSender = this.pc.addTrack(audioTrack, stream);
-      await tuneShare(this._screenSender, this._screenAudioSender, 1);
+      await this.platform.tuneShare(this._screenSender, this._screenAudioSender, 1);
       track.onended = () => {
         if (this.sharingLocal) this.toggleScreenShare();
       };
       await this._renegotiate();
-      emit('screenshare:state', { to: this.peer.id, sharing: true }).catch(() => {});
+      this.platform.emit('screenshare:state', { to: this.peer.id, sharing: true }).catch(() => {});
       this._notify();
     } catch (err) {
-      if (err.name !== 'NotAllowedError') toast('Não foi possível compartilhar a tela. Tente sem o som do computador.', 'err');
+      if (err.name !== 'NotAllowedError') this.platform.toast('Não foi possível compartilhar a tela. Tente sem o som do computador.', 'err');
     }
   }
 
@@ -206,24 +200,14 @@ class CallManager {
   }
 
   setRemoteVolume(volume) {
-    const audioEl = document.getElementById('remote-audio');
-    if (audioEl) audioEl.volume = clampVolume(volume);
-  }
-
-  // The screenshare <video> element is (re)created by the renderer on every
-  // render, so there's nothing to store a reference to here — the renderer
-  // re-applies the stored volume itself each time. This setter is only for
-  // a live drag of the slider while that same element is already mounted.
-  setRemoteShareVolume(volume) {
-    const videoEl = document.getElementById('screenshare-video');
-    if (videoEl) videoEl.volume = clampVolume(volume);
+    if (this._voice) this._voice.setVolume(volume);
   }
 
   // ---- socket event handlers ----
 
   _onIncoming(fromUser) {
     if (this.state !== 'idle') {
-      emit('call:decline', { to: fromUser.id }).catch(() => {});
+      this.platform.emit('call:decline', { to: fromUser.id }).catch(() => {});
       return;
     }
     this.state = 'ringing';
@@ -235,7 +219,7 @@ class CallManager {
 
   _onCancelled({ from }) {
     if (this.state === 'ringing' && this.peer && this.peer.id === from) {
-      toast('Chamada cancelada');
+      this.platform.toast('Chamada cancelada');
       this._resetIdle();
     }
   }
@@ -251,14 +235,14 @@ class CallManager {
       await this._ensureLocalAudio();
       await this._createAndSendOffer();
     } catch (err) {
-      toast('Falha ao conectar a chamada', 'err');
+      this.platform.toast('Falha ao conectar a chamada', 'err');
       this.endCall();
     }
   }
 
   _onDeclined({ from }) {
     if (this.state === 'calling' && this.peer && this.peer.id === from) {
-      toast(`${this.peer.username} recusou a chamada`);
+      this.platform.toast(`${this.peer.username} recusou a chamada`);
       this._resetIdle();
     }
   }
@@ -275,11 +259,11 @@ class CallManager {
         return;
       }
     }
-    await this.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await this.pc.setRemoteDescription(new this.platform.rtc.RTCSessionDescription(sdp));
     await this._flushIceQueue();
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
-    await emit('call:answer', { to: from, sdp: this.pc.localDescription }).catch(() => {});
+    await this.platform.emit('call:answer', { to: from, sdp: this.pc.localDescription }).catch(() => {});
     if (this.state !== 'connected') {
       this.state = 'connected';
       this.connectedAt = Date.now();
@@ -290,7 +274,7 @@ class CallManager {
   async _onAnswer({ from, sdp }) {
     if (!this.pc || !this.peer || this.peer.id !== from) return;
     if (this.pc.signalingState !== 'have-local-offer') return; // answers an offer already replaced
-    await this.pc.setRemoteDescription(new RTCSessionDescription(sdp));
+    await this.pc.setRemoteDescription(new this.platform.rtc.RTCSessionDescription(sdp));
     await this._flushIceQueue();
   }
 
@@ -305,7 +289,7 @@ class CallManager {
 
   _onRemoteEnd({ from }) {
     if (this.peer && this.peer.id === from) {
-      toast('Chamada encerrada');
+      this.platform.toast('Chamada encerrada');
       this._cleanupLocal();
       this._resetIdle();
     }
@@ -328,10 +312,10 @@ class CallManager {
 
   _ensurePeerConnection() {
     if (this.pc) return;
-    const pc = new RTCPeerConnection({ iceServers: iceServers.get() });
+    const pc = new this.platform.rtc.RTCPeerConnection({ iceServers: this.platform.getIceServers() });
     pc.onicecandidate = (event) => {
       if (event.candidate && this.peer) {
-        emit('call:ice-candidate', { to: this.peer.id, candidate: event.candidate }).catch(() => {});
+        this.platform.emit('call:ice-candidate', { to: this.peer.id, candidate: event.candidate }).catch(() => {});
       }
     };
     pc.ontrack = (event) => {
@@ -340,24 +324,18 @@ class CallManager {
         // possible to start — so the first audio track a peer ever sends is
         // always the mic, and anything after that is the shared screen's
         // own sound (system/tab audio), bundled into remoteScreenStream so
-        // it plays through the same <video> element as the screen video.
-        if (!this._remoteAudioStream) {
-          this._remoteAudioStream = new MediaStream();
-          this._remoteAudioStream.addTrack(event.track);
-          const audioEl = document.getElementById('remote-audio');
-          if (audioEl) {
-            audioEl.srcObject = this._remoteAudioStream;
-            audioEl.muted = this.deafened;
-            audioEl.volume = this.peer ? clampVolume(getStoredVolume(this.peer.id)) : 1;
-            audioEl.play().catch(() => {});
-          }
-          this._remoteSpeakingTracker = new SpeakingTracker(this._remoteAudioStream);
+        // it plays together with the screen video.
+        if (!this._voice) {
+          const stream = new this.platform.rtc.MediaStream();
+          stream.addTrack(event.track);
+          this._voice = this.platform.playVoice(this.peer.id, stream, { muted: this.deafened });
+          this._remoteSpeakingTracker = this.platform.trackSpeaking(stream);
         } else {
-          if (!this.remoteScreenStream) this.remoteScreenStream = new MediaStream();
+          if (!this.remoteScreenStream) this.remoteScreenStream = new this.platform.rtc.MediaStream();
           this.remoteScreenStream.addTrack(event.track);
         }
       } else if (event.track.kind === 'video') {
-        if (!this.remoteScreenStream) this.remoteScreenStream = new MediaStream();
+        if (!this.remoteScreenStream) this.remoteScreenStream = new this.platform.rtc.MediaStream();
         this.remoteScreenStream.addTrack(event.track);
         this.remoteSharing = true;
         event.track.onended = () => {
@@ -371,11 +349,11 @@ class CallManager {
     this.pc = pc;
     this._iceQueue = [];
     this._stopWatching = watchPeer(pc, {
-      onTrouble: () => toast('Conexão da chamada instável. Reconectando...', 'err'),
+      onTrouble: () => this.platform.toast('Conexão da chamada instável. Reconectando...', 'err'),
       onRestart: () => this._restartIce(),
-      onRecovered: () => toast('Chamada reconectada'),
+      onRecovered: () => this.platform.toast('Chamada reconectada'),
       onLost: () => {
-        toast('A conexão da chamada foi perdida', 'err');
+        this.platform.toast('A conexão da chamada foi perdida', 'err');
         this.endCall();
       },
     });
@@ -385,24 +363,24 @@ class CallManager {
   // Without the server there is no one to deliver the offer to; the watcher
   // tries again shortly.
   _restartIce() {
-    if (!this._isCaller || !this.pc || !socket.connected) return;
+    if (!this._isCaller || !this.pc || !this.platform.socket.connected) return;
     this.pc.restartIce();
     this._createAndSendOffer().catch(() => {});
   }
 
   async _ensureLocalAudio() {
     if (this.localStream) return;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await this.platform.getMicrophone();
     this.localStream = stream;
     stream.getAudioTracks().forEach((track) => this.pc.addTrack(track, stream));
     this.micMuted = false;
-    this._localSpeakingTracker = new SpeakingTracker(stream);
+    this._localSpeakingTracker = this.platform.trackSpeaking(stream);
   }
 
   async _createAndSendOffer() {
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
-    await emit('call:offer', { to: this.peer.id, sdp: this.pc.localDescription });
+    await this.platform.emit('call:offer', { to: this.peer.id, sdp: this.pc.localDescription });
   }
 
   async _renegotiate() {
@@ -432,9 +410,7 @@ class CallManager {
       try { this.pc.close(); } catch { /* ignore */ }
       this.pc = null;
     }
-    const audioEl = document.getElementById('remote-audio');
-    if (audioEl) audioEl.srcObject = null;
-    this._remoteAudioStream = null;
+    if (this._voice) { this._voice.stop(); this._voice = null; }
     if (this._localSpeakingTracker) { this._localSpeakingTracker.stop(); this._localSpeakingTracker = null; }
     if (this._remoteSpeakingTracker) { this._remoteSpeakingTracker.stop(); this._remoteSpeakingTracker = null; }
     this.remoteScreenStream = null;
@@ -459,4 +435,4 @@ class CallManager {
   }
 }
 
-export const callManager = new CallManager();
+export { CallManager };
