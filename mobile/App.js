@@ -1,27 +1,39 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { socket } from './src/services';
-import { DiagnosticsScreen } from './src/screens/DiagnosticsScreen';
+import { NoticeHost } from './src/components/Notice';
+import { AuthScreens } from './src/screens/AuthScreens';
+import { RecoveryCodeScreen } from './src/screens/RecoveryCodeScreen';
 import { StartScreen } from './src/screens/StartScreen';
+import { services } from './src/services';
+import { AppContext } from './src/state/AppContext';
+import { useStore } from './src/state/useStore';
 import { colors, fonts } from './src/theme';
 
 export default function App() {
-  const [ready, setReady] = useState(false);
-  const onReady = useCallback(() => setReady(true), []);
+  const { phase, recoveryCode } = useStore(services.session);
+  const [reached, setReached] = useState(false);
+  const onReached = useCallback(() => setReached(true), []);
+  useEffect(() => { services.session.start(); }, []);
+
+  let screen;
+  if (!reached || phase === 'starting') screen = <StartScreen socket={services.api.socket} onReady={onReached} />;
+  else if (phase === 'signedOut') screen = <AuthScreens />;
+  else if (recoveryCode) screen = <RecoveryCodeScreen />;
+  else screen = <Home />;
 
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="light-content" />
-      <SafeAreaView style={styles.app}>
-        {ready ? <Home /> : <StartScreen socket={socket} onReady={onReady} />}
-      </SafeAreaView>
+      <AppContext.Provider value={services}>
+        <SafeAreaView style={styles.app}>{screen}</SafeAreaView>
+        <NoticeHost />
+      </AppContext.Provider>
     </SafeAreaProvider>
   );
 }
 
 function Home() {
-  if (__DEV__) return <DiagnosticsScreen />;
   return (
     <View style={styles.home}>
       <Text style={styles.title}>Orbit</Text>

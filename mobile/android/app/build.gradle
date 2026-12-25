@@ -57,7 +57,10 @@ react {
 }
 
 afterEvaluate {
-    tasks.named("createBundleDebugJsAndAssets") { devEnabled = true }
+    tasks.named("createBundleDebugJsAndAssets") {
+        devEnabled = true
+        inputs.property("orbitServer", System.getenv("ORBIT_SERVER") ?: "hosted")
+    }
 }
 
 /**

@@ -1,0 +1,40 @@
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { colors, fonts } from '../theme';
+
+const SHOWN_MS = 3600;
+let show = () => {};
+
+/** Says something briefly over whatever screen is open. */
+export const notify = (text) => show({ text });
+
+export function NoticeHost() {
+  const [notice, setNotice] = useState(null);
+
+  useEffect(() => {
+    show = setNotice;
+    return () => { show = () => {}; };
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(null), SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  if (!notice) return null;
+  return (
+    <View pointerEvents="none" style={styles.place}>
+      <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice.text}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  place: { position: 'absolute', left: 16, right: 16, bottom: 96, alignItems: 'center' },
+  notice: {
+    color: colors.text, fontFamily: fonts.text, fontSize: 15, textAlign: 'center',
+    backgroundColor: colors.pressed, borderWidth: 1, borderColor: colors.line, borderRadius: 12,
+    paddingHorizontal: 16, paddingVertical: 12, overflow: 'hidden',
+  },
+});

@@ -19,3 +19,10 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Some libraries still ask for an older Android than their own dependencies need.
+subprojects {
+    plugins.withId("com.android.library") {
+        androidComponents.finalizeDsl { it.compileSdk = rootProject.ext.compileSdkVersion }
+    }
+}

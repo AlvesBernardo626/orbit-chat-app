@@ -1,8 +1,28 @@
-// The phone app's single connection to the server.
+// The phone app's single connection to the server, and what is built on it.
 import { io } from 'socket.io-client';
 import { createApi } from '@shared/api';
-import { SERVER_URL } from '../../shared/constants';
+import { createChatStore } from '@shared/chatStore';
+import { SERVER_URL } from '@server';
+import { reconnectSooner } from './platform/reconnect';
+import { secureStore } from './platform/secureStore';
+import { createSession } from './state/session';
 
-const { socket, connection, emit, on } = createApi(io(SERVER_URL, { transports: ['websocket'] }));
+// `media: 'url'`: get addresses of photos instead of the photos themselves.
+const api = createApi(io(SERVER_URL, { transports: ['websocket'], auth: { media: 'url' } }));
+reconnectSooner(api.socket);
 
-export { socket, connection, emit, on };
+const session = createSession({ ...api, store: secureStore });
+let myId = null;
+const chat = createChatStore({ emit: api.emit, on: api.on, getMyId: () => myId });
+
+session.onSignedIn(({ user }) => {
+  myId = user.id;
+  chat.load().catch(() => {}); // lost with the connection: comes back with it
+});
+session.onSignedOut(() => {
+  chat.reset();
+  myId = null;
+});
+
+export { SERVER_URL };
+export const services = { api, session, chat };

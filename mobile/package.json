@@ -8,10 +8,19 @@
     "test": "jest"
   },
   "dependencies": {
+    "@react-native-clipboard/clipboard": "1.17.2",
     "@react-native-community/netinfo": "^12.1.5",
+    "@react-native-documents/picker": "12.1.0",
+    "@react-navigation/bottom-tabs": "7.24.0",
+    "@react-navigation/native": "7.5.5",
+    "@react-navigation/native-stack": "7.22.0",
     "react": "19.3.0",
     "react-native": "0.89.1",
+    "react-native-image-picker": "8.3.0",
+    "react-native-keychain": "11.0.0",
     "react-native-safe-area-context": "^5.5.2",
+    "react-native-screens": "4.31.0",
+    "react-native-svg": "15.16.2",
     "react-native-webrtc": "^155.0.2",
     "socket.io-client": "^4.8.4"
   },
