@@ -24,6 +24,14 @@ function lastLine(message, isGroup, entity, me) {
   return `${author ? author.username : 'Alguém'}: ${text}`;
 }
 
+/** What waits for the person in each tab; undefined shows nothing. */
+export function tabBadges({ incoming }, conversations) {
+  return {
+    conversations: Object.values(conversations).filter((c) => c.unread > 0).length || undefined,
+    friends: incoming.length || undefined,
+  };
+}
+
 /** Rows for the list: latest first, then those without messages by name. */
 export function conversationRows({ me, friends, groups }, conversations, search) {
   const wanted = search.trim().toLowerCase();

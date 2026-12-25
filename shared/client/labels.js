@@ -37,4 +37,9 @@ function formatDayTime(ts) {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
-export { initials, statusLabel, availabilityLabel, formatTime, formatDayTime };
+function formatJoinDate(ts) {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export { initials, statusLabel, availabilityLabel, formatTime, formatDayTime, formatJoinDate };

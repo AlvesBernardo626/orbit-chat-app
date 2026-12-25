@@ -2,8 +2,11 @@
 import { launchImageLibrary } from 'react-native-image-picker';
 import { errorCodes, isErrorWithCode, keepLocalCopy, pick } from '@react-native-documents/picker';
 import { SERVER_URL } from '@server';
+import NativeOrbitImages from '../../specs/NativeOrbitImages';
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_ANIMATED_BYTES = 7 * 1024 * 1024; // embedded, it still fits in one message to the server
+const FRAMES = { avatar: [256, 256], banner: [960, 360] };
 const UNKNOWN_TYPE = 'application/octet-stream';
 const STALLED_MS = 60000;
 
@@ -16,6 +19,18 @@ export async function pickImages(limit) {
   return (assets || []).map((a) => ({
     uri: a.uri, name: a.fileName || 'imagem.jpg', type: a.type || UNKNOWN_TYPE, size: a.fileSize || 0,
   }));
+}
+
+/** A photo for a profile or a group, ready to save: { type, dataUrl }, or
+ * null when the person gives up. Refuses with 'too_large' or 'invalid_image'. */
+export async function pickProfileImage(kind) {
+  const [image] = await pickImages(1);
+  if (!image) return null;
+  try {
+    return { type: 'image', dataUrl: await NativeOrbitImages.toDataUrl(image.uri, ...FRAMES[kind], MAX_ANIMATED_BYTES) };
+  } catch (err) {
+    throw new Error(err.code === 'too_large' ? 'too_large' : 'invalid_image');
+  }
 }
 
 export async function pickDocuments() {

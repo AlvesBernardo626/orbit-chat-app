@@ -2,10 +2,16 @@ import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Icon } from './components/Icon';
+import { AddFriendScreen } from './screens/AddFriendScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import { ConversationsScreen } from './screens/ConversationsScreen';
+import { FriendsScreen } from './screens/FriendsScreen';
+import { GroupScreen } from './screens/GroupScreen';
 import { ImageScreen } from './screens/ImageScreen';
+import { NewGroupScreen } from './screens/NewGroupScreen';
+import { PersonScreen } from './screens/PersonScreen';
 import { useApp } from './state/AppContext';
+import { tabBadges } from './state/conversations';
 import { useStore } from './state/useStore';
 import { colors, fonts } from './theme';
 
@@ -24,9 +30,8 @@ const theme = {
 const tab = (icon) => ({ tabBarIcon: ({ color }) => <Icon name={icon} color={color} /> });
 
 function Home() {
-  const { chat } = useApp();
-  const { conversations } = useStore(chat);
-  const waiting = Object.values(conversations).filter((c) => c.unread > 0).length;
+  const { chat, account } = useApp();
+  const badges = tabBadges(useStore(account), useStore(chat).conversations);
   return (
     <Tabs.Navigator
       screenOptions={{
@@ -38,7 +43,8 @@ function Home() {
         tabBarHideOnKeyboard: true,
       }}
     >
-      <Tabs.Screen name="Conversas" component={ConversationsScreen} options={{ ...tab('chat'), tabBarBadge: waiting || undefined }} />
+      <Tabs.Screen name="Conversas" component={ConversationsScreen} options={{ ...tab('chat'), tabBarBadge: badges.conversations }} />
+      <Tabs.Screen name="Amigos" component={FriendsScreen} options={{ ...tab('people'), tabBarBadge: badges.friends }} />
     </Tabs.Navigator>
   );
 }
@@ -49,6 +55,10 @@ export function Navigation() {
       <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }}>
         <Stack.Screen name="Inicio" component={Home} />
         <Stack.Screen name="Chat" component={ChatScreen} />
+        <Stack.Screen name="AdicionarAmigo" component={AddFriendScreen} />
+        <Stack.Screen name="Pessoa" component={PersonScreen} />
+        <Stack.Screen name="NovoGrupo" component={NewGroupScreen} />
+        <Stack.Screen name="Grupo" component={GroupScreen} />
         <Stack.Screen name="Imagem" component={ImageScreen} options={{ animation: 'fade' }} />
       </Stack.Navigator>
     </NavigationContainer>

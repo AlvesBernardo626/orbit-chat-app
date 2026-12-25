@@ -5,6 +5,7 @@ import { formatDayTime } from '@shared/labels';
 import { Avatar } from '../components/Avatar';
 import { ConnectionBar } from '../components/ConnectionBar';
 import { Icon } from '../components/Icon';
+import { IconButton } from '../components/IconButton';
 import { ScreenTitle } from '../components/ScreenTitle';
 import { useApp } from '../state/AppContext';
 import { conversationRows } from '../state/conversations';
@@ -21,7 +22,9 @@ export function ConversationsScreen({ navigation }) {
 
   return (
     <SafeAreaView edges={['top']} style={styles.screen}>
-      <ScreenTitle title="Conversas" />
+      <ScreenTitle title="Conversas">
+        <IconButton icon="groupAdd" label="Novo grupo" onPress={() => navigation.navigate('NovoGrupo')} />
+      </ScreenTitle>
       <ConnectionBar />
       <View style={styles.search}>
         <Icon name="search" size={20} color={colors.textSoft} />

@@ -1,6 +1,6 @@
 import { initials } from '../../shared/client/labels.js';
 
-export { initials, statusLabel, availabilityLabel, formatTime, formatDayTime } from '../../shared/client/labels.js';
+export { initials, statusLabel, availabilityLabel, formatTime, formatDayTime, formatJoinDate } from '../../shared/client/labels.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -26,11 +26,6 @@ export function bannerStyle(user) {
     return `background-image:url('${user.banner.dataUrl}'); background-size:cover; background-position:center;`;
   }
   return '';
-}
-
-export function formatJoinDate(ts) {
-  if (!ts) return '—';
-  return new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export function avatarHtml(user, sizeClass) {

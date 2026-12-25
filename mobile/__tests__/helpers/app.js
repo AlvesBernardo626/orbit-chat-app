@@ -24,11 +24,11 @@ function fakeStore(initial, actions) {
 }
 
 /** Everything a screen needs, with invented people and conversations. */
-export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn() } = {}) {
+export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given } = {}) {
   const api = createFakeApi();
   const listeners = {};
   api.socket.on = (event, handler) => { listeners[event] = handler; };
-  const account = fakeStore({ me, friends, incoming, outgoing, groups }, {
+  const account = given || fakeStore({ me, friends, incoming, outgoing, groups }, {
     person: (id) => [me, ...friends, ...groups.flatMap((g) => g.members)].find((p) => p.id === id) || null,
   });
   const byKey = Object.fromEntries(conversations.map((c) => [c.key, {
@@ -39,7 +39,7 @@ export function createFakeApp({ friends = [], groups = [], incoming = [], outgoi
   });
   const session = { getToken: () => 'token', logout: jest.fn(), createRecoveryCode: jest.fn(async () => {}) };
   const composer = createComposerStore({ chat, upload });
-  const navigation = { navigate: jest.fn(), goBack: jest.fn(), popToTop: jest.fn(), setOptions: jest.fn() };
+  const navigation = { navigate: jest.fn(), goBack: jest.fn(), replace: jest.fn(), popToTop: jest.fn(), setOptions: jest.fn() };
   return {
     api, account, chat, session, composer, navigation,
     loseConnection: () => { api.socket.connected = false; listeners.disconnect(); },

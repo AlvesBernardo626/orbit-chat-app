@@ -1,4 +1,6 @@
 // The person using the app and everyone they know: friends, requests, groups.
+import { parseFriendTag } from '@shared/chatText';
+
 const EMPTY = { me: null, friends: [], incoming: [], outgoing: [], groups: [] };
 
 const withOne = (list, item) => (
@@ -16,14 +18,19 @@ export function createAccountStore({ emit, on }) {
     listeners.forEach((listener) => listener());
   }
 
-  async function ask(event, apply) {
+  /** Asks the server and, if the same person is still here, takes the answer in. */
+  async function ask(event, payload, apply = () => {}) {
     const mine = account;
-    const answer = await emit(event, {}, { failOnDrop: true });
+    const answer = await emit(event, payload, { failOnDrop: true });
     if (mine === account) apply(answer);
+    return answer;
   }
 
-  const refreshFriends = () => ask('friends:list', ({ friends, incoming, outgoing }) => set({ friends, incoming, outgoing }));
-  const refreshGroups = () => ask('groups:list', ({ groups }) => set({ groups }));
+  const putGroup = ({ group }) => set({ groups: withOne(state.groups, group) });
+  const without = (list, id) => list.filter((x) => x.id !== id);
+
+  const refreshFriends = () => ask('friends:list', {}, ({ friends, incoming, outgoing }) => set({ friends, incoming, outgoing }));
+  const refreshGroups = () => ask('groups:list', {}, ({ groups }) => set({ groups }));
 
   /** Someone's news, wherever they appear. */
   function updatePerson(id, patch) {
@@ -40,7 +47,7 @@ export function createAccountStore({ emit, on }) {
   on('friend:updated', () => { refreshFriends().catch(() => {}); }); // a drop brings everything back anyway
   on('group:created', (group) => set({ groups: withOne(state.groups, group) }));
   on('group:updated', (group) => set({ groups: withOne(state.groups, group) }));
-  on('group:deleted', ({ groupId }) => set({ groups: state.groups.filter((g) => g.id !== groupId) }));
+  on('group:deleted', ({ groupId }) => set({ groups: without(state.groups, groupId) }));
 
   return {
     get: () => state,
@@ -53,9 +60,36 @@ export function createAccountStore({ emit, on }) {
       set({ me: user, friends, incoming, outgoing });
       await refreshGroups().catch(() => {});
     },
-    setMe: (user) => set({ me: user }),
-    putGroup: (group) => set({ groups: withOne(state.groups, group) }),
-    refreshFriends,
+    /** "name#0000"; refuses with 'bad_format' or the server's reason. */
+    async addFriend(raw) {
+      const wanted = parseFriendTag(raw);
+      if (!wanted) throw new Error('bad_format');
+      const { target } = await ask('friend:request', wanted, (answer) => set({ outgoing: withOne(state.outgoing, answer.target) }));
+      return target;
+    },
+    /** The request leaves the list at once and comes back if this fails. */
+    async respond(friendshipId, accept) {
+      const request = state.incoming.find((f) => f.friendshipId === friendshipId);
+      const mine = account;
+      set({ incoming: without(state.incoming, request.id) });
+      try {
+        await ask('friend:respond', { friendshipId, accept });
+      } catch (err) {
+        if (mine === account) set({ incoming: withOne(state.incoming, request) });
+        if (err.message === 'not_found') refreshFriends().catch(() => {}); // withdrawn meanwhile
+        throw err;
+      }
+    },
+    /** Ends a friendship or withdraws a request. */
+    removeFriend: (id) => ask('friend:remove', { friendId: id }, () => set({
+      friends: without(state.friends, id), outgoing: without(state.outgoing, id),
+    })),
+    createGroup: async (group) => (await ask('group:create', group, putGroup)).group,
+    async updateGroup(groupId, { name, icon, memberIds = [] }) {
+      await ask('group:update', { groupId, name, icon }, putGroup);
+      if (memberIds.length) await ask('group:add-members', { groupId, memberIds }, putGroup);
+    },
+    deleteGroup: (groupId) => ask('group:delete', { groupId }, () => set({ groups: without(state.groups, groupId) })),
     person: (id) => [state.me, ...state.friends, ...state.groups.flatMap((g) => g.members), ...state.incoming, ...state.outgoing]
       .find((p) => p && p.id === id) || null,
     reset() {

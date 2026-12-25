@@ -4,12 +4,8 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import com.facebook.react.BaseReactPackage
-import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.module.model.ReactModuleInfo
-import com.facebook.react.module.model.ReactModuleInfoProvider
 
 /** Saves files to Downloads through Android's own downloader, which goes on
  * with the app closed and shows a notification when it is done. */
@@ -38,23 +34,5 @@ class OrbitDownloads(context: ReactApplicationContext) : NativeOrbitDownloadsSpe
 
   companion object {
     const val NAME = "OrbitDownloads"
-  }
-}
-
-class OrbitPackage : BaseReactPackage() {
-  override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
-    if (name == OrbitDownloads.NAME) OrbitDownloads(reactContext) else null
-
-  override fun getReactModuleInfoProvider() = ReactModuleInfoProvider {
-    mapOf(
-      OrbitDownloads.NAME to ReactModuleInfo(
-        name = OrbitDownloads.NAME,
-        className = OrbitDownloads.NAME,
-        canOverrideExistingModule = false,
-        needsEagerInit = false,
-        isCxxModule = false,
-        isTurboModule = true,
-      ),
-    )
   }
 }

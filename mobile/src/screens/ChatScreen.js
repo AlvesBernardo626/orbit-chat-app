@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -10,6 +10,7 @@ import { Composer } from '../components/Composer';
 import { ConnectionBar } from '../components/ConnectionBar';
 import { IconButton } from '../components/IconButton';
 import { MessageRow } from '../components/MessageRow';
+import { notify } from '../components/Notice';
 import { Sheet } from '../components/Sheet';
 import { useApp } from '../state/AppContext';
 import { aboutLine, conversationWith } from '../state/conversations';
@@ -30,6 +31,16 @@ export function ChatScreen({ navigation, route }) {
   const known = useStore(account);
   const { entity, isGroup, people } = useMemo(() => conversationWith(key, known), [key, known]);
 
+  // Deleted by whoever made it, here or on another device.
+  const wasThere = useRef(false);
+  useEffect(() => {
+    if (entity) wasThere.current = true;
+    else if (isGroup && wasThere.current) {
+      notify('Este grupo foi excluído');
+      navigation.popToTop();
+    }
+  }, [entity, isGroup, navigation]);
+
   if (!entity) {
     return (
       <SafeAreaView style={styles.screen}>
@@ -38,16 +49,24 @@ export function ChatScreen({ navigation, route }) {
       </SafeAreaView>
     );
   }
+  const name = isGroup ? entity.name : entity.username;
   return (
     <SafeAreaView style={styles.screen}>
       <Viewing conversationKey={key} chat={chat} />
       <View style={styles.header}>
         <IconButton icon="back" label="Voltar" onPress={() => navigation.goBack()} />
-        <Avatar entity={entity} size={40} showStatus={!isGroup} />
-        <View style={styles.headerText}>
-          <Text accessibilityRole="header" numberOfLines={1} style={styles.name}>{isGroup ? entity.name : entity.username}</Text>
-          <Text numberOfLines={1} style={styles.about}>{aboutLine(entity, isGroup)}</Text>
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Ver ${name}`}
+          onPress={() => navigation.navigate(isGroup ? 'Grupo' : 'Pessoa', { id: entity.id })}
+          style={({ pressed }) => [styles.who, pressed && styles.pressed]}
+        >
+          <Avatar entity={entity} size={40} showStatus={!isGroup} />
+          <View style={styles.headerText}>
+            <Text numberOfLines={1} style={styles.name}>{name}</Text>
+            <Text numberOfLines={1} style={styles.about}>{aboutLine(entity, isGroup)}</Text>
+          </View>
+        </Pressable>
       </View>
       <ConnectionBar />
       <Conversation key={key} conversationKey={key} people={people} isGroup={isGroup} myId={known.me.id} navigation={navigation} />
@@ -164,9 +183,11 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.surface },
   fill: { flex: 1 },
   header: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingRight: 8,
+    flexDirection: 'row', alignItems: 'center', minHeight: 60, paddingRight: 8,
     borderBottomWidth: 1, borderBottomColor: colors.line,
   },
+  who: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, borderRadius: 12 },
+  pressed: { backgroundColor: colors.raised },
   headerText: { flex: 1 },
   name: { color: colors.text, fontFamily: fonts.strong, fontSize: 17 },
   about: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 14 },
