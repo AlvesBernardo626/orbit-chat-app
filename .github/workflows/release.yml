@@ -61,6 +61,10 @@ jobs:
       - name: Gerar o instalador
         if: steps.version.outputs.publish == 'true'
         run: |
+          if [ -n "$ORBIT_SERVER_URL" ]; then
+            echo "::error::ORBIT_SERVER_URL não pode estar definida ao publicar."
+            exit 1
+          fi
           node -e "if (!require('./shared/constants').IS_REMOTE_SERVER) throw new Error('SERVER_URL aponta para localhost')"
           npm ci
           npm run dist -- --publish never
