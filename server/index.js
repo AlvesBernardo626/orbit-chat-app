@@ -3,6 +3,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const { createDb, MAX_FILE_BYTES } = require('./db');
 const { getIceServers } = require('./turn');
+const { SLOTS, parseImage, hashOf, toLight } = require('./media');
 const { PORT, STATUSES } = require('../shared/constants');
 
 const VALID_STATUSES = STATUSES;
@@ -47,6 +48,72 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     file.stream().on('error', () => res.destroy()).pipe(res);
   });
 
+  // An address stops working when the photo changes, and only people who were
+  // sent it can know it.
+  app.get('/media/:kind/:id/:slot/:hash', async (req, res) => {
+    const { kind, id, slot, hash } = req.params;
+    if (!SLOTS[kind]?.includes(slot)) return res.status(404).end();
+    const owner = await (kind === 'users' ? db.getUserById(id) : db.getGroupById(id)).catch(() => null);
+    const dataUrl = owner && owner[slot] && owner[slot].dataUrl;
+    const image = dataUrl && hashOf(dataUrl) === hash && parseImage(dataUrl);
+    if (!image) return res.status(404).end();
+    res.set({
+      'Content-Type': image.type,
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(image.data);
+  });
+
+  // Phones send files here: on a slow network, a big file on the socket keeps
+  // it from answering the server's heartbeat, which drops the connection.
+  async function requireSession(req, res, next) {
+    const [, token] = String(req.headers.authorization || '').match(/^Bearer (.+)$/) || [];
+    try {
+      req.user = token ? await db.getUserBySession(token) : null;
+    } catch (err) {
+      return next(err);
+    }
+    if (!req.user) return res.status(401).json({ error: 'unauthorized' });
+    next();
+  }
+
+  app.post('/files', requireSession, express.raw({ type: () => true, limit: MAX_FILE_BYTES }), async (req, res, next) => {
+    let name;
+    try {
+      name = decodeURIComponent(req.headers['x-file-name'] || '');
+    } catch {
+      return res.status(400).json({ error: 'invalid_file' });
+    }
+    try {
+      const type = String(req.headers['content-type'] || '').split(';')[0].trim();
+      const result = await db.saveFile(req.user.id, { name, type, data: req.body });
+      res.status(result.error ? 400 : 200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.use((err, req, res, next) => {
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'too_large' });
+    if (err.type === 'request.aborted') return res.end();
+    console.error(`[orbit] erro em ${req.method} ${req.path}:`, err);
+    res.status(500).json({ error: 'server_error' });
+  });
+
+  // Phones ask for image addresses when they connect (`media: 'url'`); every
+  // other app gets the images embedded, as always.
+  const isLight = (socket) => socket.handshake.auth.media === 'url';
+
+  function send(target, userId, event, payload) {
+    target.to(`user:${userId}`).except('light').emit(event, payload);
+    if (io.sockets.adapter.rooms.has(`user:${userId}:light`)) {
+      target.to(`user:${userId}:light`).emit(event, toLight(payload));
+    }
+  }
+
+  const notify = (userId, event, payload) => send(io, userId, event, payload);
+
   /** userId -> Set<socket.id> */
   const presence = new Map();
 
@@ -59,7 +126,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     const friends = await db.listFriends(user.id);
     const status = effectiveStatus(user);
     friends.forEach((f) => {
-      io.to(`user:${f.id}`).emit('presence:update', { userId: user.id, status });
+      notify(f.id, 'presence:update', { userId: user.id, status });
     });
   }
 
@@ -67,7 +134,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     const friends = await db.listFriends(user.id);
     const payload = publicUser(user);
     friends.forEach((f) => {
-      io.to(`user:${f.id}`).emit('friend:profile', payload);
+      notify(f.id, 'friend:profile', payload);
     });
   }
 
@@ -134,7 +201,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     if (!group) return;
     const participantIds = activeCallMemberIds(groupId);
     group.members.forEach((id) => {
-      io.to(`user:${id}`).emit('call:group-roster', { groupId, participantIds });
+      notify(id, 'call:group-roster', { groupId, participantIds });
     });
   }
 
@@ -156,7 +223,8 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     // fails while handling it, must never take the server down for everyone.
     function handle(event, handler) {
       socket.on(event, async (payload, ack) => {
-        const reply = typeof ack === 'function' ? ack : () => {};
+        const answer = typeof ack === 'function' ? ack : () => {};
+        const reply = isLight(socket) ? (result) => answer(toLight(result)) : answer;
         if (event !== 'disconnect' && !isValidPayload(payload)) return reply({ error: 'invalid_request' });
         try {
           await handler(payload, reply);
@@ -169,12 +237,12 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
 
     /** Tells this person's other devices, not the one that is asking. */
     function toOwnDevices(event, payload) {
-      socket.to(`user:${currentUserId}`).emit(event, payload);
+      send(socket, currentUserId, event, payload);
     }
 
     async function joinSession(user) {
       currentUserId = user.id;
-      socket.join(`user:${user.id}`);
+      socket.join(isLight(socket) ? [`user:${user.id}`, `user:${user.id}:light`, 'light'] : `user:${user.id}`);
       if (!presence.has(user.id)) presence.set(user.id, new Set());
       presence.get(user.id).add(socket.id);
 
@@ -276,7 +344,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       // Both sides need friendshipId attached so their Accept/Decline/Cancel
       // buttons work immediately — db.getUserById() doesn't carry it (only
       // listPendingIncoming/Outgoing do), so it must be added by hand here.
-      io.to(`user:${result.target.id}`).emit('friend:incoming', { ...publicUser(fromUser), friendshipId: result.friendship.id });
+      notify(result.target.id, 'friend:incoming', { ...publicUser(fromUser), friendshipId: result.friendship.id });
       toOwnDevices('friend:updated', {});
       ack({ ok: true, target: { ...publicUser(result.target), friendshipId: result.friendship.id } });
     });
@@ -292,8 +360,8 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ ok: true });
       if (otherId) {
         const [me, other] = await Promise.all([db.getUserById(currentUserId), db.getUserById(otherId)]);
-        io.to(`user:${currentUserId}`).emit('friend:updated', {});
-        io.to(`user:${otherId}`).emit('friend:updated', {});
+        notify(currentUserId, 'friend:updated', {});
+        notify(otherId, 'friend:updated', {});
         if (accept) {
           await broadcastPresence(me);
           await broadcastPresence(other);
@@ -304,8 +372,8 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     handle('friend:remove', async ({ friendId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       await db.removeFriend(currentUserId, friendId);
-      io.to(`user:${currentUserId}`).emit('friend:updated', {});
-      io.to(`user:${friendId}`).emit('friend:updated', {});
+      notify(currentUserId, 'friend:updated', {});
+      notify(friendId, 'friend:updated', {});
       ack({ ok: true });
     });
 
@@ -339,7 +407,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ ok: true, message: result.message });
       if (result.repeated) return;
       toOwnDevices('message:own', { message: result.message });
-      io.to(`user:${to}`).emit('message:receive', result.message);
+      notify(to, 'message:receive', result.message);
     });
 
     handle('messages:history', async ({ withUserId }, ack) => {
@@ -371,11 +439,11 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
         const group = await db.getGroupById(message.groupId);
         if (group) {
           group.members.forEach((memberId) => {
-            if (memberId !== currentUserId) io.to(`user:${memberId}`).emit('message:edited', message);
+            if (memberId !== currentUserId) notify(memberId, 'message:edited', message);
           });
         }
       } else if (message.to) {
-        io.to(`user:${message.to}`).emit('message:edited', message);
+        notify(message.to, 'message:edited', message);
       }
     });
 
@@ -404,7 +472,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const result = await db.createGroup(currentUserId, name, [currentUserId, ...others]);
       if (result.error) return ack({ error: result.error });
       const payload = await publicGroup(result.group);
-      result.group.members.forEach((id) => io.to(`user:${id}`).emit('group:created', payload));
+      result.group.members.forEach((id) => notify(id, 'group:created', payload));
       ack({ ok: true, group: payload });
     });
 
@@ -412,8 +480,9 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
       const updated = await db.updateGroup(groupId, { name, icon });
+      if (updated.error) return ack({ error: updated.error });
       const payload = await publicGroup(updated);
-      updated.members.forEach((id) => io.to(`user:${id}`).emit('group:updated', payload));
+      updated.members.forEach((id) => notify(id, 'group:updated', payload));
       ack({ ok: true, group: payload });
     });
 
@@ -423,10 +492,10 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (result.error) return ack({ error: result.error });
       const participants = groupCallParticipants.get(groupId);
       if (participants) {
-        participants.forEach((id) => io.to(`user:${id}`).emit('call:group-participant-left', { groupId, userId: id }));
+        participants.forEach((id) => notify(id, 'call:group-participant-left', { groupId, userId: id }));
         groupCallParticipants.delete(groupId);
       }
-      result.group.members.forEach((id) => io.to(`user:${id}`).emit('group:deleted', { groupId }));
+      result.group.members.forEach((id) => notify(id, 'group:deleted', { groupId }));
       ack({ ok: true });
     });
 
@@ -440,7 +509,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const result = await db.addGroupMembers(groupId, others);
       if (result.error) return ack({ error: result.error });
       const payload = await publicGroup(result.group);
-      result.group.members.forEach((id) => io.to(`user:${id}`).emit('group:updated', payload));
+      result.group.members.forEach((id) => notify(id, 'group:updated', payload));
       ack({ ok: true, group: payload });
     });
 
@@ -464,7 +533,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (result.repeated) return;
       toOwnDevices('message:own', { message });
       group.members.forEach((id) => {
-        if (id !== currentUserId) io.to(`user:${id}`).emit('group:message:receive', message);
+        if (id !== currentUserId) notify(id, 'group:message:receive', message);
       });
     });
 
@@ -485,7 +554,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const caller = await db.getUserById(currentUserId);
       const groupPayload = await publicGroup(group);
       onlineGroupMembers(group, currentUserId).forEach((id) => {
-        io.to(`user:${id}`).emit('call:group-incoming', { group: groupPayload, from: publicUser(caller) });
+        notify(id, 'call:group-incoming', { group: groupPayload, from: publicUser(caller) });
       });
       await broadcastGroupCallRoster(groupId);
       ack({ ok: true });
@@ -501,7 +570,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       participants.add(currentUserId);
       const joiner = await db.getUserById(currentUserId);
       existing.forEach((id) => {
-        io.to(`user:${id}`).emit('call:group-participant-joined', { groupId, user: publicUser(joiner) });
+        notify(id, 'call:group-participant-joined', { groupId, user: publicUser(joiner) });
       });
       await broadcastGroupCallRoster(groupId);
       const existingUsers = await Promise.all(existing.map((id) => db.getUserById(id)));
@@ -514,7 +583,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (participants) {
         participants.delete(currentUserId);
         participants.forEach((id) => {
-          io.to(`user:${id}`).emit('call:group-participant-left', { groupId, userId: currentUserId });
+          notify(id, 'call:group-participant-left', { groupId, userId: currentUserId });
         });
         if (participants.size === 0) groupCallParticipants.delete(groupId);
       }
@@ -526,7 +595,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const { groupId, to } = payload;
       if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
-      io.to(`user:${to}`).emit(event, { ...payload, from: currentUserId });
+      notify(to, event, { ...payload, from: currentUserId });
       ack({ ok: true });
     };
     handle('call:group-offer', groupRelay('call:group-offer'));
@@ -538,7 +607,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const participants = groupCallParticipants.get(groupId);
       if (!participants || !participants.has(currentUserId)) return ack({ error: 'not_in_call' });
       participants.forEach((id) => {
-        if (id !== currentUserId) io.to(`user:${id}`).emit('screenshare:group-state', { groupId, userId: currentUserId, sharing });
+        if (id !== currentUserId) notify(id, 'screenshare:group-state', { groupId, userId: currentUserId, sharing });
       });
       ack({ ok: true });
     });
@@ -548,7 +617,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const participants = groupCallParticipants.get(groupId);
       if (!participants || !participants.has(currentUserId)) return ack({ error: 'not_in_call' });
       participants.forEach((id) => {
-        if (id !== currentUserId) io.to(`user:${id}`).emit('call:group-mic-state', { groupId, userId: currentUserId, muted });
+        if (id !== currentUserId) notify(id, 'call:group-mic-state', { groupId, userId: currentUserId, muted });
       });
       ack({ ok: true });
     });
@@ -558,7 +627,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const { to } = payload;
       if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
-      io.to(`user:${to}`).emit(event, { ...payload, from: currentUserId });
+      notify(to, event, { ...payload, from: currentUserId });
       ack({ ok: true });
     };
 
@@ -573,7 +642,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const targetOnline = presence.has(to) && presence.get(to).size > 0;
       if (!targetOnline) return ack({ error: 'offline' });
       const caller = await db.getUserById(currentUserId);
-      io.to(`user:${to}`).emit('call:incoming', publicUser(caller));
+      notify(to, 'call:incoming', publicUser(caller));
       ack({ ok: true });
     });
 
@@ -600,7 +669,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
             if (!participants.has(currentUserId)) continue;
             participants.delete(currentUserId);
             participants.forEach((id) => {
-              io.to(`user:${id}`).emit('call:group-participant-left', { groupId, userId: currentUserId });
+              notify(id, 'call:group-participant-left', { groupId, userId: currentUserId });
             });
             if (participants.size === 0) groupCallParticipants.delete(groupId);
             await broadcastGroupCallRoster(groupId);

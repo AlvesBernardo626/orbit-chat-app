@@ -35,6 +35,7 @@ async function conversation(socket, id) {
 test('the list brings the last message and the unread count of each conversation', async () => {
   const { ana, bia, anaId, biaId } = await people();
   await say(bia, anaId, 'um');
+  await pause(5);
   await say(bia, anaId, 'dois');
   const seen = await conversation(ana, biaId);
   assert.equal(seen.type, 'dm');

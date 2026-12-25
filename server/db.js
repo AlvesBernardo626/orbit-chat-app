@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { MongoClient, GridFSBucket } = require('mongodb');
 const { createReads } = require('./reads');
+const { cleanMedia } = require('./media');
 
 const MAX_GROUP_MEMBERS = 10;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -41,6 +42,16 @@ function pickColor(seed) {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   return palettes[hash % palettes.length];
+}
+
+// Records from before photos were checked may hold anything.
+function withSafeImages(record) {
+  if (!record) return null;
+  const safe = { ...record };
+  if (record.avatar) safe.avatar = cleanMedia(record.avatar) || { type: 'initials', color: pickColor(record.id) };
+  if (record.banner) safe.banner = cleanMedia(record.banner) || { type: 'gradient' };
+  if (record.icon) safe.icon = cleanMedia(record.icon) || { type: 'initials', color: pickColor(record.id) };
+  return safe;
 }
 
 // Users are persisted permanently in MongoDB Atlas (not the app's local
@@ -141,8 +152,7 @@ async function createDb(mongoUri) {
     if (!user) return { error: 'invalid_credentials' };
     const ok = await bcrypt.compare(String(password), user.passwordHash || '');
     if (!ok) return { error: 'invalid_credentials' };
-    delete user._id;
-    return { user };
+    return { user: await getUserById(user.id) };
   }
 
   async function checkPassword(userId, password) {
@@ -202,22 +212,21 @@ async function createDb(mongoUri) {
   }
 
   async function getUserById(id) {
-    const user = await users.findOne({ id }, NO_ID);
-    return user || null;
+    return withSafeImages(await users.findOne({ id }, NO_ID));
   }
 
   async function getUserByUsernameTag(username, tag) {
     const usernameLower = String(username || '').trim().toLowerCase();
-    const user = await users.findOne({ usernameLower, tag }, NO_ID);
-    return user || null;
+    return withSafeImages(await users.findOne({ usernameLower, tag }, NO_ID));
   }
 
   async function updateUserProfile(id, { avatar, banner, statusMessage, username, tag, profileColor }) {
     const current = await getUserById(id);
     if (!current) return { error: 'not_found' };
     const patch = {};
-    if (avatar !== undefined) patch.avatar = avatar;
-    if (banner !== undefined) patch.banner = banner;
+    if (avatar !== undefined) patch.avatar = cleanMedia(avatar);
+    if (banner !== undefined) patch.banner = cleanMedia(banner);
+    if (patch.avatar === null || patch.banner === null) return { error: 'invalid_image' };
     if (statusMessage !== undefined) patch.statusMessage = String(statusMessage).slice(0, 140);
     if (username !== undefined) patch.username = String(username).trim().slice(0, 24);
     if (profileColor !== undefined) {
@@ -535,7 +544,7 @@ async function createDb(mongoUri) {
   }
 
   async function getGroupById(id) {
-    return groups.findOne({ id }, NO_ID);
+    return withSafeImages(await groups.findOne({ id }, NO_ID));
   }
 
   async function isGroupMember(groupId, userId) {
@@ -546,7 +555,8 @@ async function createDb(mongoUri) {
   async function updateGroup(id, { name, icon }) {
     const patch = {};
     if (name !== undefined) patch.name = name.trim().slice(0, 40) || 'Novo grupo';
-    if (icon !== undefined) patch.icon = icon;
+    if (icon !== undefined) patch.icon = cleanMedia(icon);
+    if (patch.icon === null) return { error: 'invalid_image' };
     await groups.updateOne({ id }, { $set: patch });
     return getGroupById(id);
   }
@@ -562,7 +572,7 @@ async function createDb(mongoUri) {
   }
 
   async function listGroupsForUser(userId) {
-    return groups.find({ members: userId }, NO_ID).toArray();
+    return (await groups.find({ members: userId }, NO_ID).toArray()).map(withSafeImages);
   }
 
   async function addGroupMessage(groupId, fromId, content) {

@@ -2,6 +2,7 @@
 // uses, so the real server can be tested without a database. Unsupported
 // operators throw instead of silently matching.
 const Module = require('module');
+const { Readable, Writable } = require('stream');
 
 const databases = new Map();
 
@@ -26,17 +27,17 @@ function matches(doc, query) {
   });
 }
 
-function strip(doc) {
+function strip(doc, { projection = {} } = {}) {
   if (!doc) return null;
   const { _id, ...rest } = structuredClone(doc);
-  return rest;
+  return projection._id === 0 ? rest : { _id, ...rest };
 }
 
 class Collection {
   constructor() { this.docs = []; }
   async createIndex() {}
   async insertOne(doc) { this.docs.push(structuredClone(doc)); }
-  async findOne(query) { return strip(this.docs.find((d) => matches(d, query))); }
+  async findOne(query, options) { return strip(this.docs.find((d) => matches(d, query)), options); }
   async updateOne(query, update, { upsert = false } = {}) {
     const unknown = Object.keys(update).find((op) => !['$set', '$setOnInsert', '$max'].includes(op));
     if (unknown) throw new Error(`fakeMongo: ${unknown} não suportado`);
@@ -57,8 +58,8 @@ class Collection {
     if (i >= 0) this.docs.splice(i, 1);
   }
   async deleteMany(query) { this.docs = this.docs.filter((d) => !matches(d, query)); }
-  find(query) {
-    let rows = this.docs.filter((d) => matches(d, query)).map(strip);
+  find(query, options) {
+    let rows = this.docs.filter((d) => matches(d, query)).map((d) => strip(d, options));
     return {
       sort(spec) {
         const [key, dir] = Object.entries(spec)[0];
@@ -89,9 +90,32 @@ class MongoClient {
   }
 }
 
+class GridFSBucket {
+  constructor(db, { bucketName }) {
+    this.files = db.collection(`${bucketName}.files`);
+    this.contents = new Map();
+  }
+  openUploadStream(filename, { metadata }) {
+    const chunks = [];
+    const bucket = this;
+    return new Writable({
+      write(chunk, _encoding, done) { chunks.push(chunk); done(); },
+      final(done) {
+        const data = Buffer.concat(chunks);
+        const _id = `f${bucket.contents.size + 1}`;
+        bucket.contents.set(_id, data);
+        bucket.files.docs.push({ _id, filename, length: data.length, metadata });
+        done();
+      },
+    });
+  }
+  openDownloadStream(_id) { return Readable.from([this.contents.get(_id)]); }
+  async delete(_id) { await this.files.deleteOne({ _id }); }
+}
+
 const originalLoad = Module._load;
 Module._load = function load(request, ...rest) {
-  if (request === 'mongodb') return { MongoClient, GridFSBucket: class {} };
+  if (request === 'mongodb') return { MongoClient, GridFSBucket };
   return originalLoad.call(this, request, ...rest);
 };
 

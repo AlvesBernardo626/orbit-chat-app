@@ -20,8 +20,9 @@ async function startTestServer() {
   return { uri, url: `http://127.0.0.1:${port}`, collection: (name) => fakeMongo.collection(uri, name) };
 }
 
-function connect(url) {
-  return io(url, { transports: ['websocket'], forceNew: true, reconnectionDelay: 20, reconnectionDelayMax: 50 });
+function connect(url, options) {
+  return io(url, {
+    ...options, transports: ['websocket'], forceNew: true, reconnectionDelay: 20, reconnectionDelayMax: 50 });
 }
 
 function call(socket, event, payload = {}) {
