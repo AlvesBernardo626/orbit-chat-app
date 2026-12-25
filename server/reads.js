@@ -25,9 +25,10 @@ function createReads(db) {
     await reads.updateOne({ userId, key }, { $max: { at: Math.min(at, Date.now()) } }, { upsert: true });
   }
 
-  /** scope: the query for messages other people wrote in this conversation. */
-  async function summary(userId, key, scope) {
-    const unread = { ...scope, createdAt: { $gt: await readUpTo(userId, key) } };
+  /** scope: the query for messages other people wrote in this conversation.
+   * Later messages than `upTo`, if given, are left out. */
+  async function summary(userId, key, scope, upTo) {
+    const unread = { ...scope, createdAt: { $gt: await readUpTo(userId, key), ...(upTo && { $lte: upTo }) } };
     const [count, mention] = await Promise.all([
       messages.countDocuments(unread),
       messages.findOne({ ...unread, $or: [{ mentions: userId }, { mentionAll: true }] }, NO_ID),

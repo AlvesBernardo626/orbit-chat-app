@@ -397,13 +397,25 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       }
     });
 
-    handle('message:send', async ({ to, text, replyToId, attachmentIds, mentions, clientId }, ack) => {
+    // Apps up to 1.6.1 don't say what was read (tellsReads); there, whoever
+    // answers has read what came before. The message goes on if this fails.
+    async function readByAnswering(type, id, { createdAt }) {
+      try {
+        const counts = await db.markConversationRead(currentUserId, type, id, createdAt);
+        toOwnDevices('conversation:read', { type, id, ...counts });
+      } catch (err) {
+        console.error('Could not note what was read:', err.message);
+      }
+    }
+
+    handle('message:send', async ({ to, text, replyToId, attachmentIds, mentions, clientId, tellsReads }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
       const result = await db.addMessage(currentUserId, to, {
         text, replyToId, attachmentIds, mentions: cleanMentions(mentions, [to]), clientId,
       });
       if (result.error) return ack({ error: result.error });
+      if (!result.repeated && !tellsReads) await readByAnswering('dm', to, result.message);
       ack({ ok: true, message: result.message });
       if (result.repeated) return;
       toOwnDevices('message:own', { message: result.message });
@@ -520,7 +532,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       ack({ groups: payloads });
     });
 
-    handle('group:message:send', async ({ groupId, text, replyToId, attachmentIds, mentions, mentionAll, clientId }, ack) => {
+    handle('group:message:send', async ({ groupId, text, replyToId, attachmentIds, mentions, mentionAll, clientId, tellsReads }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
       if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
@@ -529,6 +541,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       });
       if (result.error) return ack({ error: result.error });
       const { message } = result;
+      if (!result.repeated && !tellsReads) await readByAnswering('group', groupId, message);
       ack({ ok: true, message });
       if (result.repeated) return;
       toOwnDevices('message:own', { message });

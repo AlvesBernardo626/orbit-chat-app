@@ -1,4 +1,5 @@
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect } from 'react';
+import { Keyboard, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fonts } from '../theme';
 import { Icon } from './Icon';
@@ -7,6 +8,8 @@ import { Icon } from './Icon';
  * actions: [{ label, icon, onPress, danger }] */
 export function Sheet({ visible, title, actions, onClose }) {
   const { bottom } = useSafeAreaInsets();
+  // Android draws the keyboard over the sheet, and it would take the touches.
+  useEffect(() => { if (visible) Keyboard.dismiss(); }, [visible]);
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <Pressable accessibilityLabel="Fechar" style={styles.shade} onPress={onClose} />

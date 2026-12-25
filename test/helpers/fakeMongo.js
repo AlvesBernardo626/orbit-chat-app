@@ -10,6 +10,7 @@ const OPS = {
   $ne: (v, x) => (v ?? null) !== x,
   $in: (v, x) => x.includes(v),
   $gt: (v, x) => v > x,
+  $lte: (v, x) => v <= x,
   $exists: (v, x) => (v !== undefined) === x,
 };
 

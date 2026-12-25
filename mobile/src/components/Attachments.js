@@ -49,7 +49,7 @@ export function Attachments({ files, onOpenImage, onLongPress }) {
               icon="download"
               label={`Baixar ${f.name}`}
               color={colors.textSoft}
-              onPress={async () => notify(await download(fileUrl(f.id), f.name, f.type))}
+              onPress={async () => notify(await download(fileUrl(f.id), f.name))}
             />
           )}
         </View>

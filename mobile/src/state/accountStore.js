@@ -1,5 +1,6 @@
 // The person using the app and everyone they know: friends, requests, groups.
 import { parseFriendTag } from '@shared/chatText';
+import { untilDone } from '@shared/retry';
 
 const EMPTY = { me: null, friends: [], incoming: [], outgoing: [], groups: [] };
 
@@ -29,8 +30,12 @@ export function createAccountStore({ emit, on }) {
   const putGroup = ({ group }) => set({ groups: withOne(state.groups, group) });
   const without = (list, id) => list.filter((x) => x.id !== id);
 
-  const refreshFriends = () => ask('friends:list', {}, ({ friends, incoming, outgoing }) => set({ friends, incoming, outgoing }));
-  const refreshGroups = () => ask('groups:list', {}, ({ groups }) => set({ groups }));
+  function askUntilDone(event, apply) {
+    const mine = account;
+    return untilDone(() => ask(event, {}, apply), { wanted: () => mine === account });
+  }
+  const refreshFriends = () => askUntilDone('friends:list', ({ friends, incoming, outgoing }) => set({ friends, incoming, outgoing }));
+  const refreshGroups = () => askUntilDone('groups:list', ({ groups }) => set({ groups }));
 
   /** Someone's news, wherever they appear. */
   function updatePerson(id, patch) {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { Button } from '../components/Button';
+import { ConnectionBar } from '../components/ConnectionBar';
 import { Field } from '../components/Field';
 import { FormScreen } from '../components/FormScreen';
 import { useApp } from '../state/AppContext';
@@ -25,7 +26,12 @@ export function AuthScreens() {
   }, [view]);
 
   const Form = { login: Login, register: Register, reset: Reset }[view];
-  return <Form key={view} username={username} setUsername={setUsername} go={setView} />;
+  return (
+    <>
+      <ConnectionBar />
+      <Form key={view} username={username} setUsername={setUsername} go={setView} />
+    </>
+  );
 }
 
 function UsernameField({ value, onChange }) {

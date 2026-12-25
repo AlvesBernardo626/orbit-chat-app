@@ -128,6 +128,7 @@ function byHand() {
     emit: (event, payload) => new Promise((resolve, reject) => { asked.push({ event, payload, resolve, reject }); }),
     on: (event, handler) => { handlers[event] = handler; },
     getMyId: () => 'me',
+    wait: () => pause(5),
   });
   return { chat, asked, push: (event, payload) => handlers[event](payload) };
 }
@@ -204,6 +205,7 @@ test('sending adds the message once and settles the conversation', async () => {
   await say(bia, anaId, 'oi');
   await chat.load();
   await chat.open(dm);
+  chat.setViewing(dm);
   const sent = await chat.send(dm, { text: 'tudo bem?' });
   assert.equal(sent.text, 'tudo bem?');
   assert.deepEqual(texts(conv()), ['oi', 'tudo bem?']);
@@ -305,7 +307,8 @@ test('groups appear when created and leave when deleted', async () => {
   assert.equal(conv(key).unread, 0);
   await call(bia, 'group:message:send', { groupId: group.id, text: '@todos', mentionAll: true });
   await until(() => conv(key).unread === 1 && conv(key).mentioned);
-  await chat.send(key, { text: 'oi' });
+  await chat.open(key);
+  chat.setViewing(key);
   assert.equal(conv(key).unread, 0);
   await call(bia, 'group:delete', { groupId: group.id });
   await until(() => !conv(key));
@@ -329,4 +332,114 @@ test('reset forgets everything of the previous account', async () => {
   asked[0].resolve(listed(message('m1', 10), 1));
   await loading;
   assert.deepEqual(chat.get(), { ready: false, conversations: {} });
+});
+
+// ---------------- Found by the review of the phone's stage 1 ----------------
+const own = (id, createdAt) => message(id, createdAt, { from: 'me', to: 'bia' });
+const bia = (chat) => chat.get().conversations['dm:bia'];
+/** by hand, with the list loaded and bia's history open */
+async function opened(messages) {
+  const hand = byHand();
+  const loading = hand.chat.load();
+  hand.asked.pop().resolve(listed(messages.at(-1), 0));
+  await loading;
+  const opening = hand.chat.open('dm:bia');
+  hand.asked.pop().resolve({ messages });
+  await opening;
+  return hand;
+}
+
+test('a message that leaves late does not take as read what came meanwhile', async () => {
+  const { chat, bia: friend, anaId, biaId, ana2, conv, dm } = await people();
+  await chat.load();
+  await chat.open(dm);
+  await say(friend, anaId, 'viu?');
+  await until(() => conv().unread === 1);
+  await pause(5);
+  await chat.send(dm, { text: 'segue o arquivo' }); // sent before, arrived now
+  assert.equal(conv().unread, 1);
+  assert.equal(await unreadOnServer(ana2, biaId), 1);
+});
+
+test('messages sent in a row go one at a time, even after a refusal', async () => {
+  const { chat, asked } = byHand();
+  const sends = ['1', '2', '3'].map((text) => chat.send('dm:bia', { text }));
+  const other = chat.send('dm:caio', { text: 'x' });
+  await pause(1);
+  assert.deepEqual(asked.map((a) => a.payload.text), ['1', 'x'], 'cada conversa tem sua fila');
+  asked[0].reject(new Error('server_error'));
+  await assert.rejects(sends[0]);
+  await pause(1);
+  assert.equal(asked[2].payload.text, '2');
+  asked[2].resolve({ message: own('m2', 10) });
+  await sends[1];
+  await pause(1);
+  asked[3].resolve({ message: own('m3', 20) });
+  await sends[2];
+  asked[1].resolve({ message: message('m4', 5, { from: 'me', to: 'caio' }) });
+  await other;
+});
+
+test('a message still in line is not sent from the next account', async () => {
+  const { chat, asked } = byHand();
+  const sends = ['1', '2'].map((text) => chat.send('dm:bia', { text }));
+  await pause(1);
+  chat.reset();
+  asked[0].resolve({ message: own('m1', 10) });
+  await sends[0];
+  await assert.rejects(sends[1]);
+  assert.equal(asked.length, 1);
+});
+
+test('a list refused by the server is asked again', async () => {
+  const { chat, asked } = byHand();
+  const loading = chat.load();
+  asked[0].reject(new Error('server_error'));
+  await until(() => asked.length === 2, 'pedir de novo');
+  asked[1].resolve(listed(message('m1', 10), 2));
+  await loading;
+  assert.equal(bia(chat).unread, 2);
+});
+
+test('signing out stops asking for the list', async () => {
+  const { chat, asked } = byHand();
+  const loading = chat.load();
+  asked[0].reject(new Error('server_error'));
+  chat.reset();
+  await loading.catch(() => {});
+  await pause(30);
+  assert.equal(asked.length, 1);
+});
+
+test('nothing is taken as read while the messages missed in a drop are not here', async () => {
+  const { chat, asked, push } = await opened([message('m1', 10)]);
+  const reads = () => asked.filter((a) => a.event === 'conversation:read');
+  chat.setViewing('dm:bia');
+  const loading = chat.load(); // back after a drop: m2 was missed
+  push('message:receive', message('m3', 30));
+  assert.equal(reads().length, 0);
+  asked.find((a) => a.event === 'conversations:list').resolve(listed(message('m3', 30), 2));
+  await until(() => asked.some((a) => a.event === 'messages:history'), 'pedir o histórico');
+  assert.equal(bia(chat).unread, 2);
+  asked.find((a) => a.event === 'messages:history').resolve({ messages: [message('m1', 10), message('m2', 20), message('m3', 30)] });
+  await loading;
+  assert.equal(bia(chat).unread, 0);
+  assert.equal(reads()[0].payload.upTo, 30);
+});
+
+test('a read followed by a message, both during a load, leaves one unread', async () => {
+  const { chat, asked, push } = byHand();
+  const loading = chat.load();
+  push('conversation:read', { type: 'dm', id: 'bia', unread: 0, mentioned: false });
+  push('message:receive', message('m2', 20));
+  asked[0].resolve(listed(message('m2', 20), 1));
+  await loading;
+  assert.equal(bia(chat).unread, 1);
+});
+
+test('an edit of a message too old to be here does not bring it to the end', async () => {
+  const { chat, push } = await opened([message('m8', 80), message('m9', 90)]);
+  push('message:edited', message('m1', 10, { text: 'novo', editedAt: 100 }));
+  assert.deepEqual(bia(chat).messages.map((m) => m.id), ['m8', 'm9']);
+  assert.equal(bia(chat).lastMessage.id, 'm9');
 });

@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform } from 'react-native';
+import { Keyboard, PermissionsAndroid, Platform } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { keepLocalCopy, pick } from '@react-native-documents/picker';
 import NativeOrbitDownloads from '../specs/NativeOrbitDownloads';
@@ -124,14 +124,14 @@ test('images show in the message and files show name and size', async () => {
   expect(screen.text()).toContain('lista.pdf');
   expect(screen.text()).toContain('2 KB');
   await screen.press('Baixar lista.pdf');
-  expect(NativeOrbitDownloads.download).toHaveBeenCalledWith(expect.stringMatching(/\/files\/f2\?download$/), 'lista.pdf', 'application/pdf');
+  expect(NativeOrbitDownloads.download).toHaveBeenCalledWith(expect.stringMatching(/\/files\/f2\?download$/), 'lista.pdf');
 });
 
 test('an open image can be saved', async () => {
   const navigation = { goBack: jest.fn() };
   screen = await show(<ImageScreen navigation={navigation} route={{ params: { url: 'https://x/files/f1', name: 'praia.jpg', type: 'image/jpeg' } }} />);
   await screen.press('Baixar');
-  expect(NativeOrbitDownloads.download).toHaveBeenCalledWith('https://x/files/f1?download', 'praia.jpg', 'image/jpeg');
+  expect(NativeOrbitDownloads.download).toHaveBeenCalledWith('https://x/files/f1?download', 'praia.jpg');
   await screen.press('Voltar');
   expect(navigation.goBack).toHaveBeenCalled();
 });
@@ -139,10 +139,10 @@ test('an open image can be saved', async () => {
 test('refusing storage on Android 9 or older explains and does not crash', async () => {
   const version = jest.spyOn(Platform, 'Version', 'get').mockReturnValue(28);
   const ask = jest.spyOn(PermissionsAndroid, 'request').mockResolvedValue(PermissionsAndroid.RESULTS.DENIED);
-  expect(await download('https://x/files/f1', 'a.pdf', 'application/pdf')).toBe('Sem a permissão de armazenamento não dá para salvar o arquivo');
+  expect(await download('https://x/files/f1', 'a.pdf')).toBe('Sem a permissão de armazenamento não dá para salvar o arquivo');
   expect(NativeOrbitDownloads.download).not.toHaveBeenCalled();
   version.mockReturnValue(29);
-  expect(await download('https://x/files/f1', 'a.pdf', 'application/pdf')).toContain('Downloads');
+  expect(await download('https://x/files/f1', 'a.pdf')).toContain('Downloads');
   expect(ask).toHaveBeenCalledTimes(1);
 });
 
@@ -219,4 +219,12 @@ describe('uploadFile', () => {
     expect(xhr.abort).toHaveBeenCalled();
     await result;
   });
+});
+
+test('the keyboard leaves before the choices come up, or it would cover them', async () => {
+  const dismiss = jest.spyOn(Keyboard, 'dismiss');
+  await openChat();
+  expect(dismiss).not.toHaveBeenCalled();
+  await screen.press('Anexar');
+  expect(dismiss).toHaveBeenCalled();
 });

@@ -70,3 +70,20 @@ test('signing out forgets everything, even an answer still on its way', async ()
   await new Promise((resolve) => { setImmediate(resolve); });
   expect(get()).toEqual({ me: null, friends: [], incoming: [], outgoing: [], groups: [] });
 });
+
+test('groups refused by the server are asked for again', async () => {
+  jest.useFakeTimers();
+  try {
+    let tries = 0;
+    const { get } = await (async () => {
+      const api = createFakeApi({ 'groups:list': () => { tries += 1; return tries === 1 ? new Error('server_error') : { groups: [group] }; } });
+      const account = createAccountStore(api);
+      account.apply({ user: me, friends: [], incoming: [], outgoing: [] });
+      return account;
+    })();
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(get().groups).toEqual([group]);
+  } finally {
+    jest.useRealTimers();
+  }
+});

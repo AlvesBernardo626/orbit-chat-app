@@ -8,10 +8,11 @@ let screen;
 let session;
 const refuse = (code) => jest.fn(async () => { throw new Error(code); });
 
-async function openWith(actions, notice = null) {
+async function openWith(actions, notice = null, connected = true) {
   const state = { phase: 'signedOut', notice, recoveryCode: 'AAAA-BBBB-CCCC-DDDD' };
+  const socket = { connected, on: jest.fn(), off: jest.fn() };
   session = { get: () => state, subscribe: () => () => {}, dismissRecoveryCode: jest.fn(), ...actions };
-  screen = await show(<AppContext.Provider value={{ session }}><AuthScreens /></AppContext.Provider>);
+  screen = await show(<AppContext.Provider value={{ session, api: { socket } }}><AuthScreens /></AppContext.Provider>);
 }
 afterEach(() => screen.close());
 
@@ -33,6 +34,11 @@ test('without a connection it says it could not sign in', async () => {
   await screen.type('Senha', 'segredo');
   await screen.press('Entrar');
   expect(screen.text()).toContain('Não foi possível entrar. Tente novamente.');
+});
+
+test('without a connection the screen says so', async () => {
+  await openWith({}, null, false);
+  expect(screen.text()).toContain('Reconectando...');
 });
 
 test('an ended session explains itself', async () => {

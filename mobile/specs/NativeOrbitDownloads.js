@@ -4,7 +4,7 @@ import { TurboModuleRegistry } from 'react-native';
 
 export interface Spec extends TurboModule {
   /** Hands the download to Android, which shows it and keeps it in Downloads. */
-  +download: (url: string, name: string, type: string) => Promise<void>;
+  +download: (url: string, name: string) => Promise<void>;
 }
 
 export default (TurboModuleRegistry.getEnforcing<Spec>('OrbitDownloads'): Spec);

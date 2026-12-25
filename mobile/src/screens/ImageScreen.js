@@ -15,7 +15,7 @@ export function ImageScreen({ navigation, route }) {
       <View style={styles.bar}>
         <IconButton icon="back" label="Voltar" onPress={() => navigation.goBack()} />
         <Text numberOfLines={1} style={styles.name}>{name}</Text>
-        <IconButton icon="download" label="Baixar" onPress={async () => notify(await download(url, name, type))} />
+        <IconButton icon="download" label="Baixar" onPress={async () => notify(await download(url, name))} />
       </View>
       <View style={styles.middle}>
         <Image

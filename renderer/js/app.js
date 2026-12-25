@@ -6,6 +6,7 @@ import {
 } from './ui.js';
 import { getStoredQuality, setStoredQuality, setShareVolume } from './platform.js';
 import { createChatStore } from '../../shared/client/chatStore.js';
+import { untilDone } from '../../shared/client/retry.js';
 import {
   SEND_ERRORS, extractMentions, splitRichText, suggestMentions, mentionsMe, isInlineImage, previewText,
   dayLabel, dayKey, continues, formatBytes, parseFriendTag,
@@ -611,12 +612,17 @@ async function onLoggedIn(res) {
   renderDmList();
   switchTab('friends');
   chat.load().catch(() => {}); // lost with the connection: comes back with it
+  refreshGroups().catch(() => {});
+}
 
-  try {
-    const groupsRes = await emit('groups:list');
-    state.groups = groupsRes.groups;
-    renderDmList();
-  } catch { /* ignore */ }
+/** Asks again if the server stumbles, while the same person is here. */
+async function refreshGroups() {
+  const me = state.currentUser.id;
+  const wanted = () => state.currentUser && state.currentUser.id === me;
+  const { groups } = await untilDone(() => emit('groups:list', {}, { failOnDrop: true }), { wanted });
+  if (!wanted()) return;
+  state.groups = groups;
+  renderDmList();
 }
 
 connection.onExpired(async () => {
@@ -634,10 +640,9 @@ connection.onRestored(async (res) => {
   state.incoming = res.incoming;
   state.outgoing = res.outgoing;
   renderFriends();
-  try {
-    state.groups = (await emit('groups:list')).groups;
-    await chat.load();
-  } catch { /* dropped again — the next reconnect retries */ }
+  renderDmList();
+  // Dropped again? The next reconnect retries.
+  await Promise.all([refreshGroups(), chat.load()].map((p) => p.catch(() => {})));
   renderDmList();
 });
 

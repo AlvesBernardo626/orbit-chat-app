@@ -460,11 +460,8 @@ async function createDb(mongoUri) {
     return { message };
   }
 
-  // Whoever answers has read what came before, whichever app they used.
   async function addMessage(fromId, toId, content) {
-    const result = await createMessage({ from: fromId, to: toId }, dmScope(fromId, toId), content);
-    if (result.message) await reads.markRead(fromId, `dm:${toId}`, result.message.createdAt);
-    return result;
+    return createMessage({ from: fromId, to: toId }, dmScope(fromId, toId), content);
   }
 
   async function getConversation(userIdA, userIdB, limit = 200) {
@@ -482,15 +479,19 @@ async function createDb(mongoUri) {
   }
 
   // --- Conversation list and unread counts ---
-  function unreadIn(userId, type, id) {
+  function unreadIn(userId, type, id, upTo) {
     const others = type === 'dm' ? { from: id, to: userId } : { groupId: id, from: { $ne: userId } };
-    return reads.summary(userId, `${type}:${id}`, others);
+    return reads.summary(userId, `${type}:${id}`, others, upTo);
   }
 
   async function listConversations(userId) {
     const [friends, joined] = await Promise.all([listFriends(userId), listGroupsForUser(userId)]);
-    const entry = async (type, id, lastMessage) => (
-      { type, id, lastMessage: await lastMessage, ...(await unreadIn(userId, type, id)) });
+    // Counts only up to lastMessage: the app adds what arrives after it.
+    const entry = async (type, id, finding) => {
+      const lastMessage = await finding;
+      const counts = lastMessage ? await unreadIn(userId, type, id, lastMessage.createdAt) : { unread: 0, mentioned: false };
+      return { type, id, lastMessage, ...counts };
+    };
     return Promise.all([
       ...friends.map((f) => entry('dm', f.id, lastMessageWith(userId, f.id))),
       ...joined.map((g) => entry('group', g.id, latest({ groupId: g.id }))),
@@ -576,9 +577,7 @@ async function createDb(mongoUri) {
   }
 
   async function addGroupMessage(groupId, fromId, content) {
-    const result = await createMessage({ groupId, from: fromId }, { groupId }, content);
-    if (result.message) await reads.markRead(fromId, `group:${groupId}`, result.message.createdAt);
-    return result;
+    return createMessage({ groupId, from: fromId }, { groupId }, content);
   }
 
   async function getGroupConversation(groupId, limit = 200) {

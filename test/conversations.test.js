@@ -222,3 +222,53 @@ test('profile, status and friend requests reach the other devices of the same pe
   assert.equal((await there.of('friend:updated')).length, 1);
   assert.deepEqual(await here.of('account:updated'), []);
 });
+
+test('an app that reports what it read is not taken to have read more by answering', async () => {
+  const { ana, bia, anaId, biaId } = await people();
+  await say(bia, anaId, 'oi');
+  await pause(5);
+  await say(ana, biaId, 'arquivo', { tellsReads: true });
+  assert.equal((await conversation(ana, biaId)).unread, 1);
+});
+
+test('answering from an older app clears the count on the other devices', async () => {
+  const { ana, ana2, bia, anaId, biaId } = await people();
+  await say(bia, anaId, 'oi');
+  await pause(5);
+  const there = record(ana2);
+  await say(ana, biaId, 'oi!');
+  assert.deepEqual(await there.of('conversation:read'), [{ type: 'dm', id: biaId, unread: 0, mentioned: false }]);
+});
+
+test('failing to note what was read does not stop a message', async () => {
+  const { ana, bia, anaId, biaId } = await people();
+  const reads = server.collection('reads');
+  const { updateOne } = reads;
+  const friend = record(bia);
+  reads.updateOne = async () => { throw new Error('banco fora'); };
+  try {
+    assert.equal((await say(ana, biaId, 'oi')).ok, true);
+    assert.equal((await friend.of('message:receive')).length, 1);
+  } finally {
+    reads.updateOne = updateOne;
+  }
+  const { messages } = await call(bia, 'messages:history', { withUserId: anaId });
+  assert.equal(messages.length, 1);
+});
+
+test('a message that arrives while the list is made is not both counted and announced as new', async () => {
+  const { ana, bia, anaId, biaId } = await people();
+  const { message: first } = await say(bia, anaId, 'um');
+  await pause(5);
+  // "dois" arrives right after the list looked for the last message.
+  const messages = server.collection('messages');
+  const { countDocuments } = messages;
+  messages.countDocuments = async (query) => {
+    messages.countDocuments = countDocuments;
+    await say(bia, anaId, 'dois');
+    return messages.countDocuments(query);
+  };
+  const seen = await conversation(ana, biaId);
+  assert.equal(seen.lastMessage.id, first.id);
+  assert.equal(seen.unread, 1);
+});

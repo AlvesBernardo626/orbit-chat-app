@@ -9,10 +9,10 @@ async function mayWrite() {
 }
 
 /** Saves a file to the phone's Downloads. Resolves to what to tell the person. */
-export async function download(url, name, type) {
+export async function download(url, name) {
   if (!await mayWrite()) return 'Sem a permissão de armazenamento não dá para salvar o arquivo';
   try {
-    await NativeOrbitDownloads.download(`${url}?download`, name, type);
+    await NativeOrbitDownloads.download(`${url}?download`, name);
     return `Baixando ${name} para a pasta Downloads`;
   } catch {
     return 'Não foi possível baixar o arquivo';
