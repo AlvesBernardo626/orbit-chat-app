@@ -2,7 +2,7 @@ import { emit, on, socket, connection, iceServers, callManager, groupCallManager
 import { getStoredVolume, setStoredVolume, getStoredShareVolume, setStoredShareVolume } from './volume.js';
 import {
   escapeHtml, initials, avatarStyle, bannerStyle, statusLabel, statusDotClass,
-  formatTime, formatDayTime, formatJoinDate, toast, el,
+  formatTime, formatDayTime, formatJoinDate, toast, el, availabilityLabel,
 } from './ui.js';
 import { getStoredQuality, setStoredQuality, setShareVolume } from './platform.js';
 import { createChatStore } from '../../shared/client/chatStore.js';
@@ -1457,12 +1457,6 @@ function renderProfile() {
   // person actually picked it.
   dom.profileCard.style.backgroundColor = u.profileColor || '';
   renderUserPanel();
-}
-
-function availabilityLabel(status) {
-  if (status === 'online') return 'Disponível';
-  if (status === 'invisible') return 'Invisível';
-  return statusLabel(status);
 }
 
 // Bottom-left "you" panel. Mic/deafen mirror the active call and look idle

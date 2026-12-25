@@ -4,8 +4,6 @@ import { RecoveryCodeScreen } from '../src/screens/RecoveryCodeScreen';
 import { AppContext } from '../src/state/AppContext';
 import { show } from './helpers/screen';
 
-jest.mock('@react-native-clipboard/clipboard', () => ({ __esModule: true, default: { setString: jest.fn() } }));
-
 let screen;
 let session;
 const refuse = (code) => jest.fn(async () => { throw new Error(code); });

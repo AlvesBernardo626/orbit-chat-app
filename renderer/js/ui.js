@@ -1,3 +1,7 @@
+import { initials } from '../../shared/client/labels.js';
+
+export { initials, statusLabel, availabilityLabel, formatTime, formatDayTime } from '../../shared/client/labels.js';
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -5,13 +9,6 @@ export function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-export function initials(username) {
-  const parts = String(username || '?').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
 export function avatarStyle(user) {
@@ -41,15 +38,6 @@ export function avatarHtml(user, sizeClass) {
   return `<div class="avatar ${sizeClass}" style="${avatarStyle(user)}">${showInitials ? escapeHtml(initials(user ? user.username : '')) : ''}</div>`;
 }
 
-export function statusLabel(status) {
-  switch (status) {
-    case 'online': return 'Online';
-    case 'away': return 'Ausente';
-    case 'dnd': return 'Não perturbe';
-    default: return 'Offline';
-  }
-}
-
 export function statusDotClass(status) {
   switch (status) {
     case 'online': return 'status-online';
@@ -57,22 +45,6 @@ export function statusDotClass(status) {
     case 'dnd': return 'status-dnd';
     default: return 'status-offline';
   }
-}
-
-export function formatTime(ts) {
-  const d = new Date(ts);
-  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-}
-
-export function formatDayTime(ts) {
-  const d = new Date(ts);
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  if (sameDay) return formatTime(ts);
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (d.toDateString() === yesterday.toDateString()) return 'Ontem';
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
 export function toast(message, kind = '') {

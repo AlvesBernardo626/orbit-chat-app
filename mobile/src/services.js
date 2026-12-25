@@ -5,6 +5,8 @@ import { createChatStore } from '@shared/chatStore';
 import { SERVER_URL } from '@server';
 import { reconnectSooner } from './platform/reconnect';
 import { secureStore } from './platform/secureStore';
+import { createAccountStore } from './state/accountStore';
+import { createComposerStore } from './state/composerStore';
 import { createSession } from './state/session';
 
 // `media: 'url'`: get addresses of photos instead of the photos themselves.
@@ -12,17 +14,19 @@ const api = createApi(io(SERVER_URL, { transports: ['websocket'], auth: { media:
 reconnectSooner(api.socket);
 
 const session = createSession({ ...api, store: secureStore });
-let myId = null;
-const chat = createChatStore({ emit: api.emit, on: api.on, getMyId: () => myId });
+const account = createAccountStore(api);
+const chat = createChatStore({ emit: api.emit, on: api.on, getMyId: () => account.get().me?.id });
+const composer = createComposerStore({ chat });
 
-session.onSignedIn(({ user }) => {
-  myId = user.id;
+session.onSignedIn((response) => {
+  account.apply(response);
   chat.load().catch(() => {}); // lost with the connection: comes back with it
 });
 session.onSignedOut(() => {
   chat.reset();
-  myId = null;
+  composer.reset();
+  account.reset();
 });
 
 export { SERVER_URL };
-export const services = { api, session, chat };
+export const services = { api, session, account, chat, composer };
