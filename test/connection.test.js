@@ -9,7 +9,7 @@ const sockets = [];
 
 before(async () => {
   server = await startTestServer();
-  ({ createConnection } = await import('../renderer/js/connection.js'));
+  ({ createConnection } = await import('../shared/client/connection.js'));
 });
 after(() => { sockets.forEach((s) => s.disconnect()); setImmediate(() => process.exit()); });
 

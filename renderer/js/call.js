@@ -1,10 +1,9 @@
-import { emit, on, socket } from './api.js';
+import { emit, on, socket, iceServers } from './services.js';
 import { toast } from './ui.js';
 import { SpeakingTracker } from './audioLevel.js';
 import { getStoredVolume } from './volume.js';
-import { getIceServers } from './iceServers.js';
-import { watchPeer } from './peerWatch.js';
-import { captureScreen, tuneShareSenders } from './shareQuality.js';
+import { watchPeer } from '../../shared/client/peerWatch.js';
+import { captureScreen, tuneShare } from './platform.js';
 
 const NO_ANSWER_MS = 45000;
 // Longer than the caller waits, so it only matters if the caller vanished.
@@ -165,7 +164,7 @@ class CallManager {
       this._screenSender = this.pc.addTrack(track, stream);
       const audioTrack = stream.getAudioTracks()[0];
       if (audioTrack) this._screenAudioSender = this.pc.addTrack(audioTrack, stream);
-      await tuneShareSenders(this._screenSender, this._screenAudioSender, 1);
+      await tuneShare(this._screenSender, this._screenAudioSender, 1);
       track.onended = () => {
         if (this.sharingLocal) this.toggleScreenShare();
       };
@@ -329,7 +328,7 @@ class CallManager {
 
   _ensurePeerConnection() {
     if (this.pc) return;
-    const pc = new RTCPeerConnection({ iceServers: getIceServers() });
+    const pc = new RTCPeerConnection({ iceServers: iceServers.get() });
     pc.onicecandidate = (event) => {
       if (event.candidate && this.peer) {
         emit('call:ice-candidate', { to: this.peer.id, candidate: event.candidate }).catch(() => {});

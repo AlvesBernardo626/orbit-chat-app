@@ -1,13 +1,12 @@
-import { emit, on, socket, connection } from './api.js';
+import { emit, on, socket, connection, iceServers } from './services.js';
 import { callManager } from './call.js';
 import { groupCallManager } from './groupCall.js';
-import { startIceRefresh } from './iceServers.js';
 import { getStoredVolume, setStoredVolume, getStoredShareVolume, setStoredShareVolume } from './volume.js';
 import {
   escapeHtml, linkifyHtml, initials, avatarStyle, bannerStyle, statusLabel, statusDotClass,
   formatTime, formatDayTime, formatJoinDate, toast, el,
 } from './ui.js';
-import { getStoredQuality, setStoredQuality } from './shareQuality.js';
+import { getStoredQuality, setStoredQuality } from './platform.js';
 import { EMOJI_CATEGORIES } from './emojiData.js';
 import { ColorWheel } from './colorWheel.js';
 
@@ -594,7 +593,7 @@ async function logout() {
 
 // ---------------- Login ----------------
 async function onLoggedIn(res) {
-  startIceRefresh(res.iceServers);
+  iceServers.start(res.iceServers);
   state.currentUser = res.user;
   state.friends = res.friends;
   state.incoming = res.incoming;
@@ -624,7 +623,7 @@ connection.onExpired(async () => {
 // Back online after a drop: refresh everything that may have changed while
 // realtime events weren't reaching this app.
 connection.onRestored(async (res) => {
-  startIceRefresh(res.iceServers);
+  iceServers.start(res.iceServers);
   groupCallManager.rejoin();
   state.currentUser = res.user;
   state.friends = res.friends;

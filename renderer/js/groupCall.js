@@ -1,10 +1,9 @@
-import { emit, on, socket } from './api.js';
+import { emit, on, socket, iceServers } from './services.js';
 import { toast } from './ui.js';
 import { SpeakingTracker } from './audioLevel.js';
 import { getStoredVolume } from './volume.js';
-import { getIceServers } from './iceServers.js';
-import { watchPeer } from './peerWatch.js';
-import { captureScreen, tuneShareSenders } from './shareQuality.js';
+import { watchPeer } from '../../shared/client/peerWatch.js';
+import { captureScreen, tuneShare } from './platform.js';
 
 function clampVolume(v) { return Math.min(1, Math.max(0, v)); }
 
@@ -279,7 +278,7 @@ class GroupCallManager {
   // Share upload is split between viewers, so it changes as people come and go.
   _tuneShares() {
     return Promise.all([...this.peers.values()].map((entry) => (
-      tuneShareSenders(entry.screenSender, entry.screenAudioSender, this.peers.size))));
+      tuneShare(entry.screenSender, entry.screenAudioSender, this.peers.size))));
   }
 
   async _onParticipantJoined({ groupId, user }) {
@@ -372,7 +371,7 @@ class GroupCallManager {
       entry.user = { ...entry.user, ...user };
       return entry;
     }
-    const pc = new RTCPeerConnection({ iceServers: getIceServers() });
+    const pc = new RTCPeerConnection({ iceServers: iceServers.get() });
     entry = { pc, user, iceQueue: [], remoteAudioStream: null, remoteScreenStream: null, remoteSharing: false, micMuted: false, screenSender: null, screenAudioSender: null, audioEl: null, speakingTracker: null, isOfferer: false, stopWatching: null };
     pc.onicecandidate = (event) => {
       if (event.candidate) {

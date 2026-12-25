@@ -2,7 +2,7 @@ const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
 
 let watchPeer;
-before(async () => { ({ watchPeer } = await import('../renderer/js/peerWatch.js')); });
+before(async () => { ({ watchPeer } = await import('../shared/client/peerWatch.js')); });
 
 // RTCPeerConnection only exists in a browser; this has the one property and
 // event the watcher reads.
