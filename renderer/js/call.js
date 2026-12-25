@@ -1,11 +1,16 @@
-import { emit, on } from './api.js';
+import { emit, on, socket } from './api.js';
 import { toast } from './ui.js';
 import { SpeakingTracker } from './audioLevel.js';
 import { getStoredVolume } from './volume.js';
 import { getIceServers } from './iceServers.js';
+import { watchPeer } from './peerWatch.js';
+import { captureScreen, tuneShareSenders } from './shareQuality.js';
+
+const NO_ANSWER_MS = 45000;
+// Longer than the caller waits, so it only matters if the caller vanished.
+const RINGING_MS = 55000;
 
 function clampVolume(v) { return Math.min(1, Math.max(0, v)); }
-
 
 class CallManager {
   constructor() {
@@ -28,6 +33,9 @@ class CallManager {
     this._localSpeakingTracker = null;
     this._remoteSpeakingTracker = null;
     this._iceQueue = [];
+    this._isCaller = false;
+    this._ringTimer = null;
+    this._stopWatching = null;
     this._listeners = [];
     this._bindSocket();
   }
@@ -52,6 +60,11 @@ class CallManager {
     if (this.state !== 'idle') return;
     this.state = 'calling';
     this.peer = peerUser;
+    this._isCaller = true;
+    this._ringTimer = setTimeout(() => {
+      toast(`${peerUser.username} não atendeu`);
+      this.cancelOutgoing();
+    }, NO_ANSWER_MS);
     this._notify();
     try {
       await emit('call:invite', { to: peerUser.id });
@@ -70,6 +83,7 @@ class CallManager {
   async acceptIncoming() {
     if (this.state !== 'ringing' || !this.peer) return;
     const peerId = this.peer.id;
+    clearTimeout(this._ringTimer);
     this.state = 'connected';
     this.connectedAt = Date.now();
     this._notify();
@@ -138,14 +152,20 @@ class CallManager {
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const { pc } = this;
+      const stream = await captureScreen();
       const track = stream.getVideoTracks()[0];
       if (!track) return;
+      if (!pc || this.pc !== pc) { // the call ended while choosing a screen
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       this.localScreenStream = stream;
       this.sharingLocal = true;
       this._screenSender = this.pc.addTrack(track, stream);
       const audioTrack = stream.getAudioTracks()[0];
       if (audioTrack) this._screenAudioSender = this.pc.addTrack(audioTrack, stream);
+      await tuneShareSenders(this._screenSender, this._screenAudioSender, 1);
       track.onended = () => {
         if (this.sharingLocal) this.toggleScreenShare();
       };
@@ -209,6 +229,8 @@ class CallManager {
     }
     this.state = 'ringing';
     this.peer = fromUser;
+    this._isCaller = false;
+    this._ringTimer = setTimeout(() => this._resetIdle(), RINGING_MS);
     this._notify();
   }
 
@@ -221,6 +243,7 @@ class CallManager {
 
   async _onAccepted({ from }) {
     if (this.state !== 'calling' || !this.peer || this.peer.id !== from) return;
+    clearTimeout(this._ringTimer);
     this.state = 'connected';
     this.connectedAt = Date.now();
     this._notify();
@@ -267,6 +290,7 @@ class CallManager {
 
   async _onAnswer({ from, sdp }) {
     if (!this.pc || !this.peer || this.peer.id !== from) return;
+    if (this.pc.signalingState !== 'have-local-offer') return; // answers an offer already replaced
     await this.pc.setRemoteDescription(new RTCSessionDescription(sdp));
     await this._flushIceQueue();
   }
@@ -347,6 +371,24 @@ class CallManager {
     };
     this.pc = pc;
     this._iceQueue = [];
+    this._stopWatching = watchPeer(pc, {
+      onTrouble: () => toast('Conexão da chamada instável. Reconectando...', 'err'),
+      onRestart: () => this._restartIce(),
+      onRecovered: () => toast('Chamada reconectada'),
+      onLost: () => {
+        toast('A conexão da chamada foi perdida', 'err');
+        this.endCall();
+      },
+    });
+  }
+
+  // Only the caller restarts, so the two sides never send crossing offers.
+  // Without the server there is no one to deliver the offer to; the watcher
+  // tries again shortly.
+  _restartIce() {
+    if (!this._isCaller || !this.pc || !socket.connected) return;
+    this.pc.restartIce();
+    this._createAndSendOffer().catch(() => {});
   }
 
   async _ensureLocalAudio() {
@@ -378,6 +420,7 @@ class CallManager {
   }
 
   _cleanupLocal() {
+    if (this._stopWatching) { this._stopWatching(); this._stopWatching = null; }
     if (this.localStream) {
       this.localStream.getTracks().forEach((t) => t.stop());
       this.localStream = null;
@@ -408,6 +451,8 @@ class CallManager {
   }
 
   _resetIdle() {
+    clearTimeout(this._ringTimer);
+    this._isCaller = false;
     this.state = 'idle';
     this.peer = null;
     this.connectedAt = null;

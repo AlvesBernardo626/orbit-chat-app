@@ -622,6 +622,7 @@ connection.onExpired(async () => {
 // realtime events weren't reaching this app.
 connection.onRestored(async (res) => {
   startIceRefresh(res.iceServers);
+  groupCallManager.rejoin();
   state.currentUser = res.user;
   state.friends = res.friends;
   state.incoming = res.incoming;
