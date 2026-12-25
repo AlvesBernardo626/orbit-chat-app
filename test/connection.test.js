@@ -71,3 +71,13 @@ test('a temporary server failure while reconnecting does not log the user out', 
   assert.deepEqual((await connection.emit('friends:list')).friends, []);
   assert.equal(failures, 1);
 });
+
+test('a request that asks for it fails when the connection drops before the answer', { timeout: 5000 }, async () => {
+  const { socket, connection } = await loggedIn('gil');
+  const asked = connection.emit('friends:list', {}, { failOnDrop: true });
+  asked.catch(() => {});
+  await drop(socket);
+  await assert.rejects(asked, { message: 'disconnected' });
+  const later = await connection.emit('friends:list', {}, { failOnDrop: true });
+  assert.deepEqual(later.friends, []);
+});

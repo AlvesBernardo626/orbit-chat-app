@@ -1,10 +1,14 @@
 import { emit, on, socket, connection, iceServers, callManager, groupCallManager } from './services.js';
 import { getStoredVolume, setStoredVolume, getStoredShareVolume, setStoredShareVolume } from './volume.js';
 import {
-  escapeHtml, linkifyHtml, initials, avatarStyle, bannerStyle, statusLabel, statusDotClass,
+  escapeHtml, initials, avatarStyle, bannerStyle, statusLabel, statusDotClass,
   formatTime, formatDayTime, formatJoinDate, toast, el,
 } from './ui.js';
 import { getStoredQuality, setStoredQuality, setShareVolume } from './platform.js';
+import {
+  SEND_ERRORS, extractMentions, splitRichText, suggestMentions, mentionsMe, isInlineImage, previewText,
+  dayLabel, dayKey, continues, formatBytes, parseFriendTag,
+} from '../../shared/client/chatText.js';
 import { EMOJI_CATEGORIES } from './emojiData.js';
 import { ColorWheel } from './colorWheel.js';
 
@@ -657,7 +661,7 @@ async function catchUp(conv, event, payload, viewing) {
   conv.messages = messages;
   if (viewing) return;
   conv.unread += missed.length;
-  if (missed.some(mentionsMe)) conv.mentioned = true;
+  if (missed.some((m) => mentionsMe(m, state.currentUser.id))) conv.mentioned = true;
 }
 
 let realtimeBound = false;
@@ -709,7 +713,7 @@ function bindRealtimeEvents() {
       renderChatMessages();
     } else {
       conv.unread += 1;
-      if (mentionsMe(message)) {
+      if (mentionsMe(message, state.currentUser.id)) {
         conv.mentioned = true;
         const sender = currentFriend(peerId);
         toast(`${sender ? sender.username : 'Alguém'} mencionou você`);
@@ -769,7 +773,7 @@ function bindRealtimeEvents() {
       renderGroupChatMessages();
     } else {
       conv.unread += 1;
-      if (mentionsMe(message)) {
+      if (mentionsMe(message, state.currentUser.id)) {
         conv.mentioned = true;
         const group = currentGroup(groupId);
         const sender = group && group.members.find((m) => m.id === message.from);
@@ -1262,15 +1266,13 @@ function endActiveCall() {
 // ---------------- Friends tab ----------------
 async function submitAddFriend() {
   const raw = dom.addFriendInput.value.trim();
-  const match = raw.match(/^(.+)#(\d{1,4})$/);
-  if (!match) {
+  const wanted = parseFriendTag(raw);
+  if (!wanted) {
     showAddFriendFeedback('Use o formato usuario#0000', false);
     return;
   }
-  const username = match[1].trim();
-  const tag = match[2].padStart(4, '0');
   try {
-    const res = await emit('friend:request', { username, tag });
+    const res = await emit('friend:request', wanted);
     if (!state.outgoing.some((f) => f.id === res.target.id)) state.outgoing.push(res.target);
     renderFriends();
     dom.addFriendInput.value = '';
@@ -1577,7 +1579,7 @@ function renderHomeSidebar() {
 
 function dmRowHtml({ id, entity: friend, lastMsg, unread, mentioned }) {
   const preview = lastMsg
-    ? `${lastMsg.from === state.currentUser.id ? 'Você: ' : ''}${escapeHtml(messagePreviewText(lastMsg))}`
+    ? `${lastMsg.from === state.currentUser.id ? 'Você: ' : ''}${escapeHtml(previewText(lastMsg))}`
     : escapeHtml(friend.status === 'offline' ? 'Offline' : (friend.statusMessage || availabilityLabel(friend.status)));
   const inCall = callManager.state !== 'idle' && callManager.peer && callManager.peer.id === friend.id;
   const selected = state.activeTab === 'chat' && state.selectedType === 'dm' && state.selectedPeerId === id;
@@ -1985,10 +1987,8 @@ function requestGroupScreenShare(group) {
 }
 
 // ---------------- Messages ----------------
-const GROUP_WINDOW_MS = 5 * 60 * 1000;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
-const INLINE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 function renderChatMessages() {
   const conv = state.conversations[state.selectedPeerId];
@@ -2027,7 +2027,7 @@ function renderMessageList(messages) {
   messages.forEach((m) => {
     const newDay = !prev || dayKey(prev.createdAt) !== dayKey(m.createdAt);
     if (newDay) html += `<div class="day-divider">${dayLabel(m.createdAt)}</div>`;
-    const continued = !newDay && !m.replyTo && prev.from === m.from && m.createdAt - prev.createdAt < GROUP_WINDOW_MS;
+    const continued = continues(prev, m);
     const author = people.find((p) => p.id === m.from) || findKnownUser(m.from);
     html += messageRowHtml(m, author, m.from === state.currentUser.id, continued, people);
     prev = m;
@@ -2044,44 +2044,8 @@ function scrollMessagesToBottom() {
   dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
 }
 
-function dayKey(ts) {
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
-
-function dayLabel(ts) {
-  const now = new Date();
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (dayKey(ts) === dayKey(now)) return 'Hoje';
-  if (dayKey(ts) === dayKey(yesterday)) return 'Ontem';
-  const d = new Date(ts);
-  const opts = { day: 'numeric', month: 'long' };
-  if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
-  return d.toLocaleDateString('pt-BR', opts);
-}
-
-function mentionsMe(m) {
-  if (!state.currentUser || m.from === state.currentUser.id) return false;
-  return !!m.mentionAll || (m.mentions || []).includes(state.currentUser.id);
-}
-
-function messagePreviewText(m) {
-  if (m.text) return m.text;
-  const files = m.attachments || [];
-  if (files.length === 0) return '';
-  if (files.every((a) => INLINE_IMAGE_TYPES.has(a.type))) return files.length > 1 ? `${files.length} imagens` : 'Imagem';
-  return files.length > 1 ? `${files.length} arquivos` : `Arquivo: ${files[0].name}`;
-}
-
 function fileUrl(id) {
   return `${window.orbit.serverUrl}/files/${id}`;
-}
-
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
 }
 
 // Your own messages carry the edit action, or — while state.editingMessageId
@@ -2109,7 +2073,7 @@ function messageRowHtml(m, author, mine, continued, people) {
         ${mine ? `<button class="msg-action" data-action="edit" title="Editar mensagem">${ICONS.pencil}</button>` : ''}
       </div>`;
   return `
-    <div class="msg-row ${mine ? 'msg-row-out' : ''} ${continued ? 'continued' : ''} ${mentionsMe(m) ? 'mentions-me' : ''}" data-msg-id="${m.id}">
+    <div class="msg-row ${mine ? 'msg-row-out' : ''} ${continued ? 'continued' : ''} ${mentionsMe(m, state.currentUser.id) ? 'mentions-me' : ''}" data-msg-id="${m.id}">
       ${lead}
       <div class="msg-body">${meta}${replyQuoteHtml(m.replyTo, people)}${body}${attachmentsHtml(m.attachments)}</div>
       ${actions}
@@ -2133,8 +2097,8 @@ function replyQuoteHtml(replyTo, people) {
 
 function attachmentsHtml(attachments) {
   if (!attachments || attachments.length === 0) return '';
-  const images = attachments.filter((a) => INLINE_IMAGE_TYPES.has(a.type));
-  const files = attachments.filter((a) => !INLINE_IMAGE_TYPES.has(a.type));
+  const images = attachments.filter(isInlineImage);
+  const files = attachments.filter((a) => !isInlineImage(a));
   return `
       <div class="msg-attachments">
         ${images.length ? `<div class="msg-images ${images.length > 1 ? 'multi' : ''}">${images.map((a) => `
@@ -2154,42 +2118,18 @@ function attachmentsHtml(attachments) {
 }
 
 // ---------------- Mentions ----------------
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** How the shared text rules should read the selected conversation. */
+function mentionScope() {
+  return { isGroup: state.selectedType === 'group', myId: state.currentUser.id };
 }
 
-const MENTION_END = '(?=$|[\\s.,!?;:)\\]])';
-
-// Escapes + linkifies like before, then highlights @todos and @<name> of
-// anyone in the conversation (outside of links).
 function richTextHtml(text, people) {
-  const html = linkifyHtml(text);
-  const names = people.map((p) => p.username).filter(Boolean);
-  const isGroup = state.selectedType === 'group';
-  const alts = [...names, ...(isGroup ? ['todos'] : [])]
-    .sort((a, b) => b.length - a.length)
-    .map((n) => escapeRegex(escapeHtml(n)));
-  if (alts.length === 0) return html;
-  const pattern = new RegExp(`(^|[\\s(])@(${alts.join('|')})${MENTION_END}`, 'gi');
-  const me = state.currentUser.username.toLowerCase();
-  return html.split(/(<a [^>]*>.*?<\/a>)/g).map((part, i) => {
-    if (i % 2 === 1) return part;
-    return part.replace(pattern, (match, lead, name) => {
-      const lower = name.toLowerCase();
-      const isMe = lower === escapeHtml(me) || (isGroup && lower === 'todos');
-      return `${lead}<span class="mention ${isMe ? 'mention-me' : ''}">@${name}</span>`;
-    });
+  return splitRichText(text, people, mentionScope()).map((part) => {
+    const safe = escapeHtml(part.text);
+    if (part.kind === 'link') return `<a href="${safe}" data-ext-link="1" rel="noopener">${safe}</a>`;
+    if (part.kind === 'mention') return `<span class="mention ${part.me ? 'mention-me' : ''}">${safe}</span>`;
+    return safe;
   }).join('');
-}
-
-function extractMentions(text) {
-  const isGroup = state.selectedType === 'group';
-  const others = conversationPeople().filter((p) => p.id !== state.currentUser.id);
-  const mentions = others
-    .filter((p) => new RegExp(`(^|[\\s(])@${escapeRegex(p.username)}${MENTION_END}`, 'i').test(text))
-    .map((p) => p.id);
-  const mentionAll = isGroup && new RegExp(`(^|[\\s(])@todos${MENTION_END}`, 'i').test(text);
-  return { mentions, mentionAll };
 }
 
 // "@" autocomplete: opens when the word under the cursor starts with @.
@@ -2197,27 +2137,11 @@ function updateMentionPopup() {
   const input = dom.chatInput;
   const pos = input.selectionStart;
   if (pos !== input.selectionEnd) { closeMentionPopup(); return; }
-  const before = input.value.slice(0, pos);
-  const at = before.lastIndexOf('@');
-  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]))) { closeMentionPopup(); return; }
-  const query = before.slice(at + 1);
-  if (query.length > 32 || query.includes('\n')) { closeMentionPopup(); return; }
-  const q = query.toLowerCase();
-
-  const items = conversationPeople()
-    .filter((p) => p.id !== state.currentUser.id)
-    .map((p) => ({ label: p.username, user: p, sub: `#${p.tag}` }));
-  if (state.selectedType === 'group') {
-    items.unshift({ label: 'todos', all: true, sub: 'Notifica todo mundo do grupo' });
-  }
-  const matches = items
-    .filter((it) => it.label.toLowerCase().includes(q))
-    .sort((a, b) => Number(b.label.toLowerCase().startsWith(q)) - Number(a.label.toLowerCase().startsWith(q)))
-    .slice(0, 8);
-  if (matches.length === 0) { closeMentionPopup(); return; }
+  const found = suggestMentions(input.value.slice(0, pos), conversationPeople(), mentionScope());
+  if (!found) { closeMentionPopup(); return; }
 
   const prevIndex = state.mention ? state.mention.index : 0;
-  state.mention = { start: at, end: pos, items: matches, index: Math.min(prevIndex, matches.length - 1) };
+  state.mention = { ...found, end: pos, index: Math.min(prevIndex, found.items.length - 1) };
   renderMentionPopup();
 }
 
@@ -2319,7 +2243,7 @@ function startReply(id) {
   const author = personById(message.from);
   state.replyingTo = message;
   dom.composerReplyName.textContent = message.from === state.currentUser.id ? 'você mesmo' : (author ? author.username : 'Alguém');
-  dom.composerReplyText.textContent = messagePreviewText(message);
+  dom.composerReplyText.textContent = previewText(message);
   dom.composerReply.hidden = false;
   dom.chatInput.focus();
 }
@@ -2373,7 +2297,7 @@ async function submitMessageEdit(id, text) {
   if (!trimmed && !hasFiles) { toast('A mensagem não pode ficar vazia', 'err'); return; }
   state.editingMessageId = null;
   try {
-    const res = await emit('message:edit', { id, text: trimmed, ...extractMentions(trimmed) });
+    const res = await emit('message:edit', { id, text: trimmed, ...extractMentions(trimmed, conversationPeople(), mentionScope()) });
     applyMessageEdit(res.message);
   } catch {
     toast('Não foi possível editar a mensagem', 'err');
@@ -2435,7 +2359,7 @@ function addPendingFiles(files, skippedNames = []) {
       type,
       size: f.size,
       data: f.data,
-      previewUrl: INLINE_IMAGE_TYPES.has(type) ? URL.createObjectURL(new Blob([f.data], { type })) : null,
+      previewUrl: isInlineImage({ type }) ? URL.createObjectURL(new Blob([f.data], { type })) : null,
     });
   });
   if (skipped.length) {
@@ -2667,13 +2591,6 @@ function wireMessageLinks() {
 }
 
 // ---------------- Sending ----------------
-const SEND_ERRORS = {
-  too_large: 'Arquivo maior que 10 MB',
-  empty: 'Escreva algo ou anexe um arquivo',
-  not_friends: 'Vocês não são mais amigos',
-  not_member: 'Você não faz mais parte deste grupo',
-};
-
 async function sendMessage() {
   if (state.sending || !state.selectedType) return;
   const text = dom.chatInput.value.trim();
@@ -2699,7 +2616,7 @@ async function sendMessage() {
       text,
       replyToId: state.replyingTo ? state.replyingTo.id : null,
       attachmentIds,
-      ...extractMentions(text),
+      ...extractMentions(text, conversationPeople(), mentionScope()),
     };
 
     if (target.type === 'group') {

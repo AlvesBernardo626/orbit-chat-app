@@ -9,10 +9,13 @@ function createConnection(socket) {
   let gate = null; // { promise, open } while waiting to be logged back in
   let handleRestored = () => {};
   let handleExpired = () => {};
+  const waiting = new Set(); // rejections of the requests that asked to fail on a drop
 
-  function send(event, payload) {
+  function send(event, payload, { failOnDrop = false } = {}) {
     return new Promise((resolve, reject) => {
+      if (failOnDrop) waiting.add(reject);
       socket.emit(event, payload, (response) => {
+        waiting.delete(reject);
         if (response && response.error) reject(new Error(response.error));
         else resolve(response);
       });
@@ -25,9 +28,14 @@ function createConnection(socket) {
   }
 
   socket.on('disconnect', () => {
-    if (!token || gate) return;
-    gate = {};
-    gate.promise = new Promise((resolve) => { gate.open = resolve; });
+    if (token && !gate) {
+      gate = {};
+      gate.promise = new Promise((resolve) => { gate.open = resolve; });
+    }
+    // Their answers are not coming; whoever asked may repeat once back online.
+    const lost = [...waiting];
+    waiting.clear();
+    lost.forEach((reject) => reject(new Error('disconnected')));
   });
 
   socket.on('connect', restore);
@@ -59,8 +67,9 @@ function createConnection(socket) {
   }
 
   return {
-    emit(event, payload = {}) {
-      return gate ? gate.promise.then(() => send(event, payload)) : send(event, payload);
+    /** options.failOnDrop: reject with 'disconnected' if the answer is lost. */
+    emit(event, payload = {}, options) {
+      return gate ? gate.promise.then(() => send(event, payload, options)) : send(event, payload, options);
     },
     setToken,
     onRestored(handler) { handleRestored = handler; },
