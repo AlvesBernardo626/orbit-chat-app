@@ -1,9 +1,6 @@
 # Gerando e distribuindo o Orbit
 
-O app troca entre dois modos pela constante `SERVER_URL` em `shared/constants.js`:
-
-- **Dev local**: `SERVER_URL = 'http://localhost:4732'` — o app tenta hospedar o servidor embutido (ver `main.js`), do jeito que era usado pra testar sozinho no PC.
-- **Build de distribuição**: `SERVER_URL` apontando para o servidor hospedado (hoje, `https://orbit-signaling.onrender.com`) — o app nunca tenta hospedar servidor local, só se conecta a esse endereço. É esse modo que deve estar ativo antes de gerar o instalador.
+O endereço do servidor está em `shared/constants.js` e aponta para o servidor hospedado (hoje, `https://orbit-signaling.onrender.com`). Para testar sozinho no PC, abra o app com a variável `ORBIT_SERVER_URL=http://localhost:4732`: ele hospeda o servidor embutido (ver `main.js`). Nunca gere o instalador com essa variável definida.
 
 ## Modelo de distribuição: instalador + atualização automática
 
@@ -52,3 +49,25 @@ Configuração recomendada — **Cloudflare Realtime TURN** (grátis até 1 TB/m
 4. No log do deploy deve aparecer `TURN: cloudflare`.
 
 Alternativa: qualquer TURN próprio (ex: coturn) via `TURN_URLS` (separadas por vírgula), `TURN_USERNAME` e `TURN_CREDENTIAL`. Sem nenhuma dessas variáveis, o log mostra `TURN: stun-only`.
+
+## App de Android
+
+O app fica em `mobile/`, com dependências próprias, e usa o código de conexão e chamadas de `shared/client/`. Ainda está em desenvolvimento e não faz parte das releases.
+
+Precisa do JDK 17 e do Android SDK (plataforma 37.0, build-tools 37.0.0 e NDK 28.2.13676358). Na máquina de desenvolvimento eles ficam em `C:\Android`. No PowerShell:
+
+```powershell
+$env:JAVA_HOME = 'C:\Android\jdk-17'
+$env:ANDROID_HOME = 'C:\Android\Sdk'
+cd mobile
+npm ci
+npm test
+cd android
+.\gradlew assembleDebug
+```
+
+O APK sai em `mobile/android/app/build/outputs/apk/debug/app-debug.apk` e abre sozinho, sem cabo. Para instalar num celular com a **depuração USB** ligada: `C:\Android\Sdk\platform-tools\adb install -r <caminho do apk>`.
+
+A versão de desenvolvimento abre numa tela de diagnóstico, que testa o microfone e a captura de tela no próprio aparelho.
+
+Mantenha o projeto numa pasta de caminho curto, como `C:\Orbit`: a compilação falha no Windows com caminhos longos.
