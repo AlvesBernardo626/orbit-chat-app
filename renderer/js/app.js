@@ -64,6 +64,26 @@ const dom = {
   loginError: document.getElementById('login-error'),
   showRegisterBtn: document.getElementById('show-register-btn'),
   logoutBtn: document.getElementById('logout-btn'),
+  authResetView: document.getElementById('auth-reset-view'),
+  showResetBtn: document.getElementById('show-reset-btn'),
+  resetUsername: document.getElementById('reset-username'),
+  resetCode: document.getElementById('reset-code'),
+  resetPassword: document.getElementById('reset-password'),
+  resetPasswordConfirm: document.getElementById('reset-password-confirm'),
+  resetSubmit: document.getElementById('reset-submit'),
+  resetError: document.getElementById('reset-error'),
+  resetBackBtn: document.getElementById('reset-back-btn'),
+  recoveryBtn: document.getElementById('recovery-btn'),
+  recoveryModal: document.getElementById('recovery-modal'),
+  recoveryAsk: document.getElementById('recovery-ask'),
+  recoveryPassword: document.getElementById('recovery-password'),
+  recoveryError: document.getElementById('recovery-error'),
+  recoveryCancel: document.getElementById('recovery-cancel'),
+  recoveryGenerate: document.getElementById('recovery-generate'),
+  recoveryShow: document.getElementById('recovery-show'),
+  recoveryCode: document.getElementById('recovery-code'),
+  recoveryCopy: document.getElementById('recovery-copy'),
+  recoveryDone: document.getElementById('recovery-done'),
 
   mainApp: document.getElementById('main-app'),
   chatUnreadDot: document.getElementById('chat-unread-dot'),
@@ -279,7 +299,7 @@ async function boot() {
   const saved = await window.orbit.session.load();
   if (saved && saved.token) {
     try {
-      const res = await emit('auth:session', { token: saved.token });
+      const res = await resumeSession(saved.token);
       connection.setToken(saved.token);
       onLoggedIn(res);
       return;
@@ -291,6 +311,20 @@ async function boot() {
   showAuthView(saved ? 'login' : 'register');
   // Sessions saved before 1.5.2 (or expired ones) can't be restored.
   if (saved) showLoginNotice('Sua sessão terminou. Entre novamente com sua senha.');
+}
+
+// Only a refused token means logging in again; a server that is failing for
+// some other reason is worth waiting for.
+async function resumeSession(token) {
+  for (;;) {
+    try {
+      return await emit('auth:session', { token });
+    } catch (err) {
+      if (err.message === 'not_found') throw err;
+      toast('Servidor indisponível. Tentando de novo...', 'err');
+      await new Promise((resolve) => { setTimeout(resolve, 3000); });
+    }
+  }
 }
 
 function showLoginNotice(text) {
@@ -307,14 +341,23 @@ async function rememberSession(token) {
 function showAuthView(view) {
   dom.authRegisterView.hidden = view !== 'register';
   dom.authLoginView.hidden = view !== 'login';
+  dom.authResetView.hidden = view !== 'reset';
   dom.registerError.hidden = true;
   dom.loginError.hidden = true;
+  dom.resetError.hidden = true;
   if (view === 'register') {
     dom.registerUsername.value = '';
     dom.registerPassword.value = '';
     dom.registerPasswordConfirm.value = '';
     dom.registerSubmit.disabled = true;
     dom.registerUsername.focus();
+  } else if (view === 'reset') {
+    dom.resetUsername.value = dom.loginUsername.value.trim();
+    dom.resetCode.value = '';
+    dom.resetPassword.value = '';
+    dom.resetPasswordConfirm.value = '';
+    dom.resetSubmit.disabled = true;
+    (dom.resetUsername.value ? dom.resetCode : dom.resetUsername).focus();
   } else {
     dom.loginUsername.value = '';
     dom.loginPassword.value = '';
@@ -352,6 +395,40 @@ function wireAuth() {
   dom.loginSubmit.addEventListener('click', submitLogin);
   dom.showRegisterBtn.addEventListener('click', () => showAuthView('register'));
 
+  const resetInputs = [dom.resetUsername, dom.resetCode, dom.resetPassword, dom.resetPasswordConfirm];
+  resetInputs.forEach((input) => {
+    input.addEventListener('input', () => {
+      dom.resetSubmit.disabled = !(
+        dom.resetUsername.value.trim()
+        && dom.resetCode.value.trim()
+        && dom.resetPassword.value.length >= 6
+        && dom.resetPasswordConfirm.value.length >= 6
+      );
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !dom.resetSubmit.disabled) submitPasswordReset();
+    });
+  });
+  dom.resetSubmit.addEventListener('click', submitPasswordReset);
+  dom.showResetBtn.addEventListener('click', () => showAuthView('reset'));
+  dom.resetBackBtn.addEventListener('click', () => showAuthView('login'));
+
+  dom.recoveryBtn.addEventListener('click', openRecoveryModal);
+  dom.recoveryCancel.addEventListener('click', closeRecoveryModal);
+  dom.recoveryDone.addEventListener('click', closeRecoveryModal);
+  dom.recoveryGenerate.addEventListener('click', generateRecoveryCode);
+  dom.recoveryPassword.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !dom.recoveryGenerate.disabled) generateRecoveryCode();
+  });
+  dom.recoveryCopy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(dom.recoveryCode.textContent);
+      toast('Código copiado');
+    } catch {
+      toast('Não foi possível copiar. Selecione o código e copie.', 'err');
+    }
+  });
+
   dom.logoutBtn.addEventListener('click', logout);
 }
 
@@ -371,6 +448,7 @@ async function submitRegister() {
     const res = await emit('auth:register', { username, password, confirmPassword });
     await rememberSession(res.token);
     onLoggedIn(res);
+    showRecoveryCode(res.recoveryCode);
   } catch (err) {
     const messages = {
       invalid_username: 'Escolha um nome de usuário com pelo menos 2 caracteres.',
@@ -381,6 +459,70 @@ async function submitRegister() {
     dom.registerError.textContent = messages[err.message] || 'Não foi possível criar sua conta. Tente novamente.';
     dom.registerError.hidden = false;
     dom.registerSubmit.disabled = false;
+  }
+}
+
+async function submitPasswordReset() {
+  dom.resetSubmit.disabled = true;
+  dom.resetError.hidden = true;
+  try {
+    const res = await emit('auth:reset-password', {
+      username: dom.resetUsername.value.trim(),
+      code: dom.resetCode.value,
+      password: dom.resetPassword.value,
+      confirmPassword: dom.resetPasswordConfirm.value,
+    });
+    await rememberSession(res.token);
+    onLoggedIn(res);
+    toast('Senha redefinida');
+    showRecoveryCode(res.recoveryCode);
+  } catch (err) {
+    const messages = {
+      invalid_code: 'Usuário ou código inválido. O código pode ter expirado ou já ter sido usado.',
+      invalid_password: 'A senha deve ter de 6 a 72 caracteres.',
+      password_mismatch: 'As senhas digitadas não são iguais.',
+    };
+    dom.resetError.textContent = messages[err.message] || 'Não foi possível redefinir a senha. Tente novamente.';
+    dom.resetError.hidden = false;
+    dom.resetSubmit.disabled = false;
+  }
+}
+
+function openRecoveryModal() {
+  dom.recoveryAsk.hidden = false;
+  dom.recoveryShow.hidden = true;
+  dom.recoveryError.hidden = true;
+  dom.recoveryPassword.value = '';
+  dom.recoveryModal.hidden = false;
+  dom.recoveryPassword.focus();
+}
+
+function closeRecoveryModal() {
+  dom.recoveryModal.hidden = true;
+  dom.recoveryPassword.value = '';
+  dom.recoveryCode.textContent = '';
+}
+
+function showRecoveryCode(code) {
+  dom.recoveryAsk.hidden = true;
+  dom.recoveryShow.hidden = false;
+  dom.recoveryCode.textContent = code;
+  dom.recoveryModal.hidden = false;
+}
+
+async function generateRecoveryCode() {
+  dom.recoveryGenerate.disabled = true;
+  dom.recoveryError.hidden = true;
+  try {
+    const { recoveryCode } = await emit('recovery:create', { password: dom.recoveryPassword.value });
+    showRecoveryCode(recoveryCode);
+  } catch (err) {
+    dom.recoveryError.textContent = err.message === 'invalid_credentials'
+      ? 'Senha incorreta.'
+      : 'Não foi possível gerar o código. Tente novamente.';
+    dom.recoveryError.hidden = false;
+  } finally {
+    dom.recoveryGenerate.disabled = false;
   }
 }
 
@@ -439,6 +581,7 @@ async function logout() {
   });
   resetComposer();
   closeLightbox();
+  closeRecoveryModal();
   dom.dmSearch.value = '';
 
   dom.mainApp.hidden = true;

@@ -17,7 +17,7 @@ async function startTestServer() {
   const uri = `fake://${++counter}`;
   const port = await freePort();
   await startServer(uri, { port });
-  return { url: `http://127.0.0.1:${port}`, collection: (name) => fakeMongo.collection(uri, name) };
+  return { uri, url: `http://127.0.0.1:${port}`, collection: (name) => fakeMongo.collection(uri, name) };
 }
 
 function connect(url) {

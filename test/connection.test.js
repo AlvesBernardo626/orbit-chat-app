@@ -59,3 +59,15 @@ test('after logging out, a dropped connection does not log back in', { timeout: 
   await drop(socket);
   await assert.rejects(connection.emit('friends:list'), /unauthorized/);
 });
+
+test('a temporary server failure while reconnecting does not log the user out', { timeout: 8000 }, async () => {
+  const { socket, connection } = await loggedIn('eva');
+  connection.onExpired(() => assert.fail('logged out'));
+  const users = server.collection('sessions');
+  const findOne = users.findOne;
+  let failures = 0;
+  users.findOne = async () => { users.findOne = findOne; failures += 1; throw new Error('banco fora do ar'); };
+  await drop(socket);
+  assert.deepEqual((await connection.emit('friends:list')).friends, []);
+  assert.equal(failures, 1);
+});

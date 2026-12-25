@@ -69,7 +69,30 @@
         <button id="login-submit" class="btn btn-primary btn-block" style="margin-top:22px;" disabled>Entrar</button>
         <div id="login-error" class="onboarding-error" hidden></div>
 
-        <div class="auth-switch">Não tem uma conta? <button id="show-register-btn" class="auth-switch-link" type="button">Criar conta</button></div>
+        <div class="auth-switch"><button id="show-reset-btn" class="auth-switch-link" type="button">Esqueci minha senha</button></div>
+        <div class="auth-switch auth-switch-tight">Não tem uma conta? <button id="show-register-btn" class="auth-switch-link" type="button">Criar conta</button></div>
+      </div>
+
+      <div id="auth-reset-view" hidden>
+        <h1>Redefinir senha</h1>
+        <p class="onboarding-sub">Use o código de recuperação que você guardou. Se não tiver um, peça ao dono do servidor.</p>
+
+        <label class="field-label" for="reset-username">Nome de usuário</label>
+        <input id="reset-username" class="text-input" type="text" maxlength="24" placeholder="usuario" autocomplete="username" style="margin-bottom:14px;">
+
+        <label class="field-label" for="reset-code">Código de recuperação</label>
+        <input id="reset-code" class="text-input" type="text" maxlength="40" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="margin-bottom:14px;">
+
+        <label class="field-label" for="reset-password">Nova senha</label>
+        <input id="reset-password" class="text-input" type="password" placeholder="Mínimo 6 caracteres" autocomplete="new-password" style="margin-bottom:14px;">
+
+        <label class="field-label" for="reset-password-confirm">Confirmar nova senha</label>
+        <input id="reset-password-confirm" class="text-input" type="password" placeholder="Digite a senha novamente" autocomplete="new-password">
+
+        <button id="reset-submit" class="btn btn-primary btn-block" style="margin-top:22px;" disabled>Redefinir e entrar</button>
+        <div id="reset-error" class="onboarding-error" hidden></div>
+
+        <div class="auth-switch">Lembrou a senha? <button id="reset-back-btn" class="auth-switch-link" type="button">Entrar</button></div>
       </div>
     </div>
   </div>
@@ -219,6 +242,7 @@
         <header class="main-header">
           <h1 class="main-title">Perfil</h1>
           <div class="main-header-spacer"></div>
+          <button id="recovery-btn" class="btn btn-outline">Código de recuperação</button>
           <button id="logout-btn" class="btn btn-outline btn-danger-text" title="Sair da conta">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H9"/><path d="M16 16l4-4-4-4"/><path d="M20 12H9"/></svg>
             Sair da conta
@@ -408,6 +432,30 @@
   </div>
 
   <!-- Create group (from an active call) -->
+  <div id="recovery-modal" class="modal-overlay" hidden>
+    <div class="picker-card">
+      <div class="picker-title">Código de recuperação</div>
+      <div id="recovery-ask">
+        <p class="recovery-text">O código permite criar uma nova senha se você esquecer a atual. Gerar um novo cancela o anterior.</p>
+        <label class="field-label" for="recovery-password">Sua senha atual</label>
+        <input id="recovery-password" class="text-input" type="password" autocomplete="current-password">
+        <div id="recovery-error" class="onboarding-error" hidden></div>
+        <div class="recovery-actions">
+          <button id="recovery-cancel" class="btn btn-ghost">Cancelar</button>
+          <button id="recovery-generate" class="btn btn-primary">Gerar código</button>
+        </div>
+      </div>
+      <div id="recovery-show" hidden>
+        <p class="recovery-text">Guarde este código em um lugar seguro. Ele não será mostrado de novo, e quem tiver o código pode trocar sua senha.</p>
+        <div id="recovery-code" class="recovery-code"></div>
+        <div class="recovery-actions">
+          <button id="recovery-copy" class="btn btn-ghost">Copiar</button>
+          <button id="recovery-done" class="btn btn-primary">Já guardei</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="create-group-modal" class="modal-overlay" hidden>
     <div class="picker-card">
       <div class="picker-title">Criar grupo</div>

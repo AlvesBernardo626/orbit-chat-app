@@ -33,6 +33,22 @@ Isso só funciona para quem instalou pelo instalador (não existe mais o modo po
 
 Se você alterar código em `server/` ou `shared/`, dê push pro GitHub — o Render redesploya sozinho a cada push na branch conectada. Não precisa gerar um novo instalador a não ser que tenha mudado algo do lado do cliente (`main.js`, `preload.js`, `renderer/`).
 
+## Alguém esqueceu a senha
+
+Cada conta tem um código de recuperação, mostrado ao criar a conta e em *Perfil → Código de recuperação*. Com ele, a pessoa redefine a senha em *Esqueci minha senha*, na tela de login.
+
+Quem não tem nem a senha nem o código precisa de um código gerado por você, o dono do servidor:
+
+1. Crie na raiz do projeto o arquivo `atlas-credentials.env` (já ignorado pelo Git) com a mesma `MONGODB_URI` configurada no Render:
+   ```
+   MONGODB_URI=mongodb+srv://...
+   ```
+2. Rode, trocando pelo nome de usuário da pessoa (sem a tag):
+   ```
+   npm run recovery-code -- nome
+   ```
+3. Envie o código **somente para a própria pessoa**: quem tiver o código consegue trocar a senha. Ele vale por 24 horas e uma única vez, e cancela o código anterior.
+
 ## Servidor TURN (chamadas em qualquer rede)
 
 Sem TURN, a chamada depende de conexão P2P direta, que falha em várias redes (4G, roteadores com CGNAT, redes corporativas). O servidor entrega a lista de ICE servers ao cliente no login (`server/turn.js`), então as credenciais nunca vão dentro do instalador.

@@ -18,7 +18,9 @@ test('knowing a user id is not enough to log in as them', async () => {
 test('a query object is not accepted in place of credentials', async () => {
   await register(open(), 'alvo');
   for (const payload of [{ id: { $ne: null } }, { token: { $ne: null } }]) {
-    assert.equal((await call(open(), 'auth:session', payload)).error, 'not_found');
+    const res = await call(open(), 'auth:session', payload);
+    assert.ok(res.error);
+    assert.equal(res.user, undefined);
   }
 });
 

@@ -7,6 +7,16 @@ const { PORT, STATUSES } = require('../shared/constants');
 
 const VALID_STATUSES = STATUSES;
 
+// Ids go straight into database queries, where an object would be read as a
+// query operator and match other people's data — only plain strings pass.
+const ID_FIELDS = ['id', 'to', 'groupId', 'withUserId', 'friendId', 'friendshipId', 'replyToId'];
+
+function isValidPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  if (ID_FIELDS.some((field) => payload[field] != null && typeof payload[field] !== 'string')) return false;
+  return !Array.isArray(payload.memberIds) || payload.memberIds.every((id) => typeof id === 'string');
+}
+
 async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
   const db = await createDb(mongoUri);
   const app = express();
@@ -141,6 +151,21 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
   io.on('connection', (socket) => {
     let currentUserId = null;
 
+    // Every request goes through here: whatever a client sends, and whatever
+    // fails while handling it, must never take the server down for everyone.
+    function handle(event, handler) {
+      socket.on(event, async (payload, ack) => {
+        const reply = typeof ack === 'function' ? ack : () => {};
+        if (event !== 'disconnect' && !isValidPayload(payload)) return reply({ error: 'invalid_request' });
+        try {
+          await handler(payload, reply);
+        } catch (err) {
+          console.error(`[orbit] erro em ${event}:`, err);
+          reply({ error: 'server_error' });
+        }
+      });
+    }
+
     async function joinSession(user) {
       currentUserId = user.id;
       socket.join(`user:${user.id}`);
@@ -164,139 +189,160 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       };
     }
 
-    socket.on('auth:register', async ({ username, password, confirmPassword } = {}, ack) => {
-      if (password !== confirmPassword) return ack && ack({ error: 'password_mismatch' });
+    handle('auth:register', async ({ username, password, confirmPassword }, ack) => {
+      if (password !== confirmPassword) return ack({ error: 'password_mismatch' });
       const result = await db.createAccount({ username, password });
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const token = await db.createSession(result.user.id);
-      ack && ack({ ...(await joinSession(result.user)), token });
+      const recoveryCode = await db.createRecoveryCode(result.user.id);
+      ack({ ...(await joinSession(result.user)), token, recoveryCode });
     });
 
-    socket.on('auth:login', async ({ username, password } = {}, ack) => {
+    handle('auth:login', async ({ username, password }, ack) => {
       const result = await db.authenticate({ username, password });
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const token = await db.createSession(result.user.id);
-      ack && ack({ ...(await joinSession(result.user)), token });
+      ack({ ...(await joinSession(result.user)), token });
     });
 
     // Silent relogin using the token saved locally after a previous
     // successful login/register — lets the app skip the login screen until
     // the user explicitly logs out, without storing the password on disk.
-    socket.on('auth:session', async ({ token } = {}, ack) => {
+    handle('auth:session', async ({ token }, ack) => {
       const user = await db.getUserBySession(token);
-      if (!user) return ack && ack({ error: 'not_found' });
-      ack && ack(await joinSession(user));
+      if (!user) return ack({ error: 'not_found' });
+      ack(await joinSession(user));
     });
 
-    socket.on('auth:logout', async ({ token } = {}, ack) => {
+    handle('auth:logout', async ({ token }, ack) => {
       await db.deleteSession(token);
-      ack && ack({ ok: true });
+      ack({ ok: true });
     });
 
-    socket.on('ice:config', async (_payload, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
-      ack && ack({ iceServers: await getIceServers() });
+    // The code comes from the user's own profile or from the server owner
+    // (see server/recovery-code.js) — there is no e-mail to send a link to.
+    handle('auth:reset-password', async ({ username, code, password, confirmPassword }, ack) => {
+      if (password !== confirmPassword) return ack({ error: 'password_mismatch' });
+      const result = await db.resetPassword({ username, code, password });
+      if (result.error) return ack({ error: result.error });
+      // Closing the transport (rather than disconnecting) makes the app
+      // reconnect, find its session gone and return to the login screen.
+      const others = await io.in(`user:${result.user.id}`).fetchSockets();
+      others.forEach(({ id }) => io.sockets.sockets.get(id)?.conn.close());
+      const token = await db.createSession(result.user.id);
+      ack({ ...(await joinSession(result.user)), token, recoveryCode: result.recoveryCode });
     });
 
-    socket.on('profile:update', async (patch, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('recovery:create', async ({ password }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!(await db.checkPassword(currentUserId, password))) return ack({ error: 'invalid_credentials' });
+      ack({ recoveryCode: await db.createRecoveryCode(currentUserId) });
+    });
+
+    handle('ice:config', async (_payload, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      ack({ iceServers: await getIceServers() });
+    });
+
+    handle('profile:update', async (patch, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const result = await db.updateUserProfile(currentUserId, patch);
-      if (result.error) return ack && ack({ error: result.error });
-      ack && ack({ user: selfUser(result.user) });
-      broadcastProfile(result.user);
+      if (result.error) return ack({ error: result.error });
+      ack({ user: selfUser(result.user) });
+      await broadcastProfile(result.user);
     });
 
-    socket.on('status:update', async ({ status }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
-      if (!VALID_STATUSES.includes(status)) return ack && ack({ error: 'invalid_status' });
+    handle('status:update', async ({ status }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!VALID_STATUSES.includes(status)) return ack({ error: 'invalid_status' });
       const user = await db.updateUserStatus(currentUserId, status);
-      ack && ack({ user: selfUser(user) });
-      broadcastPresence(user);
+      ack({ user: selfUser(user) });
+      await broadcastPresence(user);
     });
 
-    socket.on('friend:request', async ({ username, tag }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('friend:request', async ({ username, tag }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const result = await db.createFriendRequest(currentUserId, String(username || ''), String(tag || ''));
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const fromUser = await db.getUserById(currentUserId);
       // Both sides need friendshipId attached so their Accept/Decline/Cancel
       // buttons work immediately — db.getUserById() doesn't carry it (only
       // listPendingIncoming/Outgoing do), so it must be added by hand here.
       io.to(`user:${result.target.id}`).emit('friend:incoming', { ...publicUser(fromUser), friendshipId: result.friendship.id });
-      ack && ack({ ok: true, target: { ...publicUser(result.target), friendshipId: result.friendship.id } });
+      ack({ ok: true, target: { ...publicUser(result.target), friendshipId: result.friendship.id } });
     });
 
-    socket.on('friend:respond', async ({ friendshipId, accept }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('friend:respond', async ({ friendshipId, accept }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const result = await db.respondFriendRequest(friendshipId, currentUserId, !!accept);
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const { friendship } = result;
       const otherId = friendship
         ? (friendship.userA === currentUserId ? friendship.userB : friendship.userA)
         : null;
-      ack && ack({ ok: true });
+      ack({ ok: true });
       if (otherId) {
         const [me, other] = await Promise.all([db.getUserById(currentUserId), db.getUserById(otherId)]);
         io.to(`user:${currentUserId}`).emit('friend:updated', {});
         io.to(`user:${otherId}`).emit('friend:updated', {});
         if (accept) {
-          broadcastPresence(me);
-          broadcastPresence(other);
+          await broadcastPresence(me);
+          await broadcastPresence(other);
         }
       }
     });
 
-    socket.on('friend:remove', async ({ friendId }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('friend:remove', async ({ friendId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       await db.removeFriend(currentUserId, friendId);
       io.to(`user:${currentUserId}`).emit('friend:updated', {});
       io.to(`user:${friendId}`).emit('friend:updated', {});
-      ack && ack({ ok: true });
+      ack({ ok: true });
     });
 
-    socket.on('friends:list', async (_payload, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('friends:list', async (_payload, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const [friends, incoming, outgoing] = await Promise.all([
         db.listFriends(currentUserId),
         db.listPendingIncoming(currentUserId),
         db.listPendingOutgoing(currentUserId),
       ]);
-      ack && ack({ friends: friends.map(publicUser), incoming: incoming.map(publicUser), outgoing: outgoing.map(publicUser) });
+      ack({ friends: friends.map(publicUser), incoming: incoming.map(publicUser), outgoing: outgoing.map(publicUser) });
     });
 
-    socket.on('file:upload', async ({ name, type, data } = {}, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('file:upload', async ({ name, type, data }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       try {
         const result = await db.saveFile(currentUserId, { name, type, data });
-        ack && ack(result);
+        ack(result);
       } catch {
-        ack && ack({ error: 'upload_failed' });
+        ack({ error: 'upload_failed' });
       }
     });
 
-    socket.on('message:send', async ({ to, text, replyToId, attachmentIds, mentions } = {}, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
-      if (!(await db.areFriends(currentUserId, to))) return ack && ack({ error: 'not_friends' });
+    handle('message:send', async ({ to, text, replyToId, attachmentIds, mentions }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
       const result = await db.addMessage(currentUserId, to, {
         text, replyToId, attachmentIds, mentions: cleanMentions(mentions, [to]),
       });
-      if (result.error) return ack && ack({ error: result.error });
-      ack && ack({ ok: true, message: result.message });
+      if (result.error) return ack({ error: result.error });
+      ack({ ok: true, message: result.message });
       io.to(`user:${to}`).emit('message:receive', result.message);
     });
 
-    socket.on('messages:history', async ({ withUserId }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('messages:history', async ({ withUserId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const history = await db.getConversation(currentUserId, withUserId);
-      ack && ack({ messages: history });
+      ack({ messages: history });
     });
 
     // Shared by both DM and group messages — the message itself carries
     // `to` or `groupId`, which decides who this gets broadcast to.
-    socket.on('message:edit', async ({ id, text, mentions, mentionAll } = {}, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('message:edit', async ({ id, text, mentions, mentionAll }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const original = await db.getMessage(id);
-      if (!original) return ack && ack({ error: 'not_found' });
+      if (!original) return ack({ error: 'not_found' });
       let allowed = [original.to];
       if (original.groupId) {
         const group = await db.getGroupById(original.groupId);
@@ -306,9 +352,9 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
         mentions: cleanMentions(mentions, allowed),
         mentionAll: !!original.groupId && !!mentionAll,
       });
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const { message } = result;
-      ack && ack({ ok: true, message });
+      ack({ ok: true, message });
       if (message.groupId) {
         const group = await db.getGroupById(message.groupId);
         if (group) {
@@ -322,89 +368,89 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     });
 
     // --- Groups ---
-    socket.on('group:create', async ({ name, memberIds }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('group:create', async ({ name, memberIds }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const others = Array.isArray(memberIds) ? memberIds : [];
       for (const id of others) {
-        if (!(await db.areFriends(currentUserId, id))) return ack && ack({ error: 'not_friends' });
+        if (!(await db.areFriends(currentUserId, id))) return ack({ error: 'not_friends' });
       }
       const result = await db.createGroup(currentUserId, name, [currentUserId, ...others]);
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const payload = await publicGroup(result.group);
       result.group.members.forEach((id) => io.to(`user:${id}`).emit('group:created', payload));
-      ack && ack({ ok: true, group: payload });
+      ack({ ok: true, group: payload });
     });
 
-    socket.on('group:update', async ({ groupId, name, icon }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
-      if (!(await db.isGroupMember(groupId, currentUserId))) return ack && ack({ error: 'not_member' });
+    handle('group:update', async ({ groupId, name, icon }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
       const updated = await db.updateGroup(groupId, { name, icon });
       const payload = await publicGroup(updated);
       updated.members.forEach((id) => io.to(`user:${id}`).emit('group:updated', payload));
-      ack && ack({ ok: true, group: payload });
+      ack({ ok: true, group: payload });
     });
 
-    socket.on('group:delete', async ({ groupId }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('group:delete', async ({ groupId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const result = await db.deleteGroup(groupId, currentUserId);
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const participants = groupCallParticipants.get(groupId);
       if (participants) {
         participants.forEach((id) => io.to(`user:${id}`).emit('call:group-participant-left', { groupId, userId: id }));
         groupCallParticipants.delete(groupId);
       }
       result.group.members.forEach((id) => io.to(`user:${id}`).emit('group:deleted', { groupId }));
-      ack && ack({ ok: true });
+      ack({ ok: true });
     });
 
-    socket.on('group:add-members', async ({ groupId, memberIds }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
-      if (!(await db.isGroupMember(groupId, currentUserId))) return ack && ack({ error: 'not_member' });
+    handle('group:add-members', async ({ groupId, memberIds }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
       const others = Array.isArray(memberIds) ? memberIds : [];
       for (const id of others) {
-        if (!(await db.areFriends(currentUserId, id))) return ack && ack({ error: 'not_friends' });
+        if (!(await db.areFriends(currentUserId, id))) return ack({ error: 'not_friends' });
       }
       const result = await db.addGroupMembers(groupId, others);
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const payload = await publicGroup(result.group);
       result.group.members.forEach((id) => io.to(`user:${id}`).emit('group:updated', payload));
-      ack && ack({ ok: true, group: payload });
+      ack({ ok: true, group: payload });
     });
 
-    socket.on('groups:list', async (_payload, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('groups:list', async (_payload, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const groups = await db.listGroupsForUser(currentUserId);
       const payloads = await Promise.all(groups.map(publicGroup));
-      ack && ack({ groups: payloads });
+      ack({ groups: payloads });
     });
 
-    socket.on('group:message:send', async ({ groupId, text, replyToId, attachmentIds, mentions, mentionAll } = {}, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('group:message:send', async ({ groupId, text, replyToId, attachmentIds, mentions, mentionAll }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
-      if (!group || !group.members.includes(currentUserId)) return ack && ack({ error: 'not_member' });
+      if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
       const result = await db.addGroupMessage(groupId, currentUserId, {
         text, replyToId, attachmentIds, mentions: cleanMentions(mentions, group.members), mentionAll: !!mentionAll,
       });
-      if (result.error) return ack && ack({ error: result.error });
+      if (result.error) return ack({ error: result.error });
       const { message } = result;
-      ack && ack({ ok: true, message });
+      ack({ ok: true, message });
       group.members.forEach((id) => {
         if (id !== currentUserId) io.to(`user:${id}`).emit('group:message:receive', message);
       });
     });
 
-    socket.on('group:messages:history', async ({ groupId }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
-      if (!(await db.isGroupMember(groupId, currentUserId))) return ack && ack({ error: 'not_member' });
+    handle('group:messages:history', async ({ groupId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
       const history = await db.getGroupConversation(groupId);
-      ack && ack({ messages: history });
+      ack({ messages: history });
     });
 
     // --- Group call signaling (mesh: every participant connects to every other) ---
-    socket.on('call:group-start', async ({ groupId }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('call:group-start', async ({ groupId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
-      if (!group || !group.members.includes(currentUserId)) return ack && ack({ error: 'not_member' });
+      if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
       if (!groupCallParticipants.has(groupId)) groupCallParticipants.set(groupId, new Set());
       groupCallParticipants.get(groupId).add(currentUserId);
       const caller = await db.getUserById(currentUserId);
@@ -412,14 +458,14 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       onlineGroupMembers(group, currentUserId).forEach((id) => {
         io.to(`user:${id}`).emit('call:group-incoming', { group: groupPayload, from: publicUser(caller) });
       });
-      broadcastGroupCallRoster(groupId);
-      ack && ack({ ok: true });
+      await broadcastGroupCallRoster(groupId);
+      ack({ ok: true });
     });
 
-    socket.on('call:group-join', async ({ groupId }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('call:group-join', async ({ groupId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const group = await db.getGroupById(groupId);
-      if (!group || !group.members.includes(currentUserId)) return ack && ack({ error: 'not_member' });
+      if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
       if (!groupCallParticipants.has(groupId)) groupCallParticipants.set(groupId, new Set());
       const participants = groupCallParticipants.get(groupId);
       const existing = [...participants].filter((id) => id !== currentUserId);
@@ -428,13 +474,13 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       existing.forEach((id) => {
         io.to(`user:${id}`).emit('call:group-participant-joined', { groupId, user: publicUser(joiner) });
       });
-      broadcastGroupCallRoster(groupId);
+      await broadcastGroupCallRoster(groupId);
       const existingUsers = await Promise.all(existing.map((id) => db.getUserById(id)));
-      ack && ack({ ok: true, participants: existingUsers.map(publicUser) });
+      ack({ ok: true, participants: existingUsers.map(publicUser) });
     });
 
-    socket.on('call:group-leave', async ({ groupId }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('call:group-leave', async ({ groupId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const participants = groupCallParticipants.get(groupId);
       if (participants) {
         participants.delete(currentUserId);
@@ -443,48 +489,48 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
         });
         if (participants.size === 0) groupCallParticipants.delete(groupId);
       }
-      broadcastGroupCallRoster(groupId);
-      ack && ack({ ok: true });
+      await broadcastGroupCallRoster(groupId);
+      ack({ ok: true });
     });
 
     const groupRelay = (event) => async (payload, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const { groupId, to } = payload;
-      if (!(await db.isGroupMember(groupId, currentUserId))) return ack && ack({ error: 'not_member' });
+      if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
       io.to(`user:${to}`).emit(event, { ...payload, from: currentUserId });
-      ack && ack({ ok: true });
+      ack({ ok: true });
     };
-    socket.on('call:group-offer', groupRelay('call:group-offer'));
-    socket.on('call:group-answer', groupRelay('call:group-answer'));
-    socket.on('call:group-ice-candidate', groupRelay('call:group-ice-candidate'));
+    handle('call:group-offer', groupRelay('call:group-offer'));
+    handle('call:group-answer', groupRelay('call:group-answer'));
+    handle('call:group-ice-candidate', groupRelay('call:group-ice-candidate'));
 
-    socket.on('screenshare:group-state', ({ groupId, sharing }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('screenshare:group-state', ({ groupId, sharing }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const participants = groupCallParticipants.get(groupId);
-      if (!participants || !participants.has(currentUserId)) return ack && ack({ error: 'not_in_call' });
+      if (!participants || !participants.has(currentUserId)) return ack({ error: 'not_in_call' });
       participants.forEach((id) => {
         if (id !== currentUserId) io.to(`user:${id}`).emit('screenshare:group-state', { groupId, userId: currentUserId, sharing });
       });
-      ack && ack({ ok: true });
+      ack({ ok: true });
     });
 
-    socket.on('call:group-mic-state', ({ groupId, muted }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+    handle('call:group-mic-state', ({ groupId, muted }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const participants = groupCallParticipants.get(groupId);
-      if (!participants || !participants.has(currentUserId)) return ack && ack({ error: 'not_in_call' });
+      if (!participants || !participants.has(currentUserId)) return ack({ error: 'not_in_call' });
       participants.forEach((id) => {
         if (id !== currentUserId) io.to(`user:${id}`).emit('call:group-mic-state', { groupId, userId: currentUserId, muted });
       });
-      ack && ack({ ok: true });
+      ack({ ok: true });
     });
 
     // --- Call signaling (relay only) ---
     const relay = (event) => async (payload, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
+      if (!currentUserId) return ack({ error: 'unauthorized' });
       const { to } = payload;
-      if (!(await db.areFriends(currentUserId, to))) return ack && ack({ error: 'not_friends' });
+      if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
       io.to(`user:${to}`).emit(event, { ...payload, from: currentUserId });
-      ack && ack({ ok: true });
+      ack({ ok: true });
     };
 
     // call:invite is special-cased: the callee has no prior knowledge of the
@@ -492,27 +538,27 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     // (id/username/tag/avatar), not just a bare id like every other relayed
     // call:* event (whose payload the callee/caller already know how to map
     // back to the peer they started the call with).
-    socket.on('call:invite', async ({ to }, ack) => {
-      if (!currentUserId) return ack && ack({ error: 'unauthorized' });
-      if (!(await db.areFriends(currentUserId, to))) return ack && ack({ error: 'not_friends' });
+    handle('call:invite', async ({ to }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
       const targetOnline = presence.has(to) && presence.get(to).size > 0;
-      if (!targetOnline) return ack && ack({ error: 'offline' });
+      if (!targetOnline) return ack({ error: 'offline' });
       const caller = await db.getUserById(currentUserId);
       io.to(`user:${to}`).emit('call:incoming', publicUser(caller));
-      ack && ack({ ok: true });
+      ack({ ok: true });
     });
 
-    socket.on('call:cancel', relay('call:cancelled'));
-    socket.on('call:accept', relay('call:accepted'));
-    socket.on('call:decline', relay('call:declined'));
-    socket.on('call:offer', relay('call:offer'));
-    socket.on('call:answer', relay('call:answer'));
-    socket.on('call:ice-candidate', relay('call:ice-candidate'));
-    socket.on('call:end', relay('call:end'));
-    socket.on('screenshare:state', relay('screenshare:state'));
-    socket.on('call:mic-state', relay('call:mic-state'));
+    handle('call:cancel', relay('call:cancelled'));
+    handle('call:accept', relay('call:accepted'));
+    handle('call:decline', relay('call:declined'));
+    handle('call:offer', relay('call:offer'));
+    handle('call:answer', relay('call:answer'));
+    handle('call:ice-candidate', relay('call:ice-candidate'));
+    handle('call:end', relay('call:end'));
+    handle('screenshare:state', relay('screenshare:state'));
+    handle('call:mic-state', relay('call:mic-state'));
 
-    socket.on('disconnect', async () => {
+    handle('disconnect', async () => {
       if (!currentUserId) return;
       const set = presence.get(currentUserId);
       if (set) {
@@ -520,7 +566,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
         if (set.size === 0) {
           presence.delete(currentUserId);
           const user = await db.getUserById(currentUserId);
-          if (user) broadcastPresence(user);
+          if (user) await broadcastPresence(user);
           for (const [groupId, participants] of groupCallParticipants) {
             if (!participants.has(currentUserId)) continue;
             participants.delete(currentUserId);
@@ -528,7 +574,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
               io.to(`user:${id}`).emit('call:group-participant-left', { groupId, userId: currentUserId });
             });
             if (participants.size === 0) groupCallParticipants.delete(groupId);
-            broadcastGroupCallRoster(groupId);
+            await broadcastGroupCallRoster(groupId);
           }
         }
       }

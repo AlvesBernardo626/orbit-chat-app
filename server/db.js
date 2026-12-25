@@ -7,12 +7,23 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
 const REPLY_SNIPPET = 160;
 const SALT_ROUNDS = 10;
+const OWNER_CODE_TTL_MS = 24 * 60 * 60 * 1000;
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no look-alikes (0/O, 1/I/L)
 const SESSION_IDLE_MS = 90 * 24 * 60 * 60 * 1000;
 const NO_ID = { projection: { _id: 0 } };
 
 // Only the hash is stored, so reading the database doesn't hand out logins.
 function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function normalizeCode(code) {
+  return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function generateCode() {
+  const chars = Array.from({ length: 16 }, () => CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)]);
+  return chars.join('').match(/.{4}/g).join('-');
 }
 
 function pickColor(seed) {
@@ -124,6 +135,37 @@ async function createDb(mongoUri) {
     if (!ok) return { error: 'invalid_credentials' };
     delete user._id;
     return { user };
+  }
+
+  async function checkPassword(userId, password) {
+    const user = await getUserById(userId);
+    return !!user && bcrypt.compare(String(password || ''), user.passwordHash || '');
+  }
+
+  // --- Password recovery ---
+  // One code per user: creating another replaces it, using it consumes it.
+  async function createRecoveryCode(userId, expiresAt = null) {
+    const code = generateCode();
+    await users.updateOne({ id: userId }, { $set: { recovery: { hash: hashToken(normalizeCode(code)), expiresAt } } });
+    return code;
+  }
+
+  // For the server owner to help someone who has neither password nor code.
+  async function issueRecoveryCode(username) {
+    const user = await users.findOne({ usernameLower: String(username || '').trim().toLowerCase() }, NO_ID);
+    if (!user) return { error: 'not_found' };
+    return { user, code: await createRecoveryCode(user.id, Date.now() + OWNER_CODE_TTL_MS) };
+  }
+
+  async function resetPassword({ username, code, password }) {
+    if (!validatePassword(password)) return { error: 'invalid_password' };
+    const user = await users.findOne({ usernameLower: String(username || '').trim().toLowerCase() }, NO_ID);
+    const recovery = user && user.recovery;
+    if (!recovery || recovery.hash !== hashToken(normalizeCode(code))) return { error: 'invalid_code' };
+    if (recovery.expiresAt && recovery.expiresAt < Date.now()) return { error: 'invalid_code' };
+    await users.updateOne({ id: user.id }, { $set: { passwordHash: await bcrypt.hash(password, SALT_ROUNDS) } });
+    await sessions.deleteMany({ userId: user.id });
+    return { user: await getUserById(user.id), recoveryCode: await createRecoveryCode(user.id) };
   }
 
   // --- Sessions ---
@@ -488,8 +530,13 @@ async function createDb(mongoUri) {
   }
 
   return {
+    close: () => client.close(),
     createAccount,
     authenticate,
+    checkPassword,
+    createRecoveryCode,
+    issueRecoveryCode,
+    resetPassword,
     createSession,
     getUserBySession,
     deleteSession,

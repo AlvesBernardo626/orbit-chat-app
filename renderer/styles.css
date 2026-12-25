@@ -102,6 +102,7 @@ svg { flex-shrink: 0; }
 .field-label { display: block; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-2); margin-bottom: 8px; }
 .onboarding-error { margin-top: 14px; color: #ff8a8d; font-size: 13px; }
 .auth-switch { margin-top: 20px; text-align: center; color: var(--text-2); font-size: 13px; }
+.auth-switch-tight { margin-top: 10px; }
 .auth-switch-link { color: var(--lilac); font-weight: 600; }
 .auth-switch-link:hover { text-decoration: underline; }
 
@@ -141,6 +142,13 @@ svg { flex-shrink: 0; }
 .btn-danger-text { color: #ff7a7d; }
 .btn-danger-text:hover { color: #ff9a9c; }
 .btn-block { width: 100%; }
+.recovery-text { color: var(--text-2); margin-bottom: 18px; }
+.recovery-code {
+  padding: 16px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line);
+  text-align: center; font-size: 19px; font-weight: 700; letter-spacing: 0.06em; user-select: text;
+}
+.recovery-actions { display: flex; gap: 10px; margin-top: 18px; }
+.recovery-actions .btn { flex: 1; }
 .btn-small { height: 34px; padding: 0 14px; font-size: 13px; border-radius: 10px; }
 
 .icon-btn {
