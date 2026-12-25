@@ -123,8 +123,11 @@ class OrbitCallService : Service() {
         .setWhen(if (talking) shown.connectedAt else System.currentTimeMillis())
         .setContentIntent(openApp(context))
         .setDeleteIntent(tell(SHOW_AGAIN)) // recent versions let it be swiped away
-        .addAction(0, if (shown.muted) "Ativar microfone" else "Silenciar", tell(MUTE))
-        .addAction(0, "Sair", tell(HANG_UP))
+        .apply {
+          // Nothing to mute until someone answers.
+          if (talking) addAction(0, if (shown.muted) "Ativar microfone" else "Silenciar", tell(MUTE))
+          addAction(0, "Sair", tell(HANG_UP))
+        }
         .build()
     }
   }

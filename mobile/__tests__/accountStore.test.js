@@ -87,3 +87,11 @@ test('groups refused by the server are asked for again', async () => {
     jest.useRealTimers();
   }
 });
+
+test('the group shows who is in its call', async () => {
+  const { api, get } = await signedIn();
+  api.push('call:group-roster', { groupId: 'g1', participantIds: ['bia'] });
+  expect(get().groups[0].activeCallMemberIds).toEqual(['bia']);
+  api.push('call:group-roster', { groupId: 'outro', participantIds: ['bia'] });
+  expect(get().groups).toHaveLength(1);
+});

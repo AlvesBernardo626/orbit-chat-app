@@ -1,4 +1,5 @@
 import { mediaDevices } from 'react-native-webrtc';
+import { createCallPlatform } from '../src/platform/calls';
 import { captureScreen, getMicrophone } from '../src/platform/media';
 
 jest.mock('react-native-webrtc', () => ({
@@ -28,4 +29,29 @@ test('the screen is captured no larger than the chosen quality', async () => {
   expect(android.resolutionScale * 1080).toBeCloseTo(720);
   await captureScreen({ width: 1600, height: 720 });
   expect(mediaDevices.getDisplayMedia.mock.lastCall[0].android.resolutionScale).toBe(1);
+});
+
+test('stopping the microphone releases it', async () => {
+  const track = { stop: jest.fn(), release: jest.fn() };
+  mediaDevices.getUserMedia.mockResolvedValue({ getTracks: () => [track] });
+  const { stop } = track;
+  const [microphone] = (await getMicrophone()).getTracks();
+  microphone.stop();
+  expect(stop).toHaveBeenCalled();
+  expect(track.release).toHaveBeenCalled(); // stopping alone leaves Android recording
+});
+
+test('a voice can be silenced and turned up, starting as it was left', () => {
+  const track = { enabled: true, _setVolume: jest.fn() };
+  const stream = { getAudioTracks: () => [track] };
+  const prefs = { get: (key) => (key === 'volume:bia' ? '1.5' : null) };
+  const voice = createCallPlatform(prefs).playVoice('bia', stream, { muted: true });
+  expect(track.enabled).toBe(false);
+  expect(track._setVolume).toHaveBeenLastCalledWith(1.5);
+  voice.setMuted(false);
+  voice.setVolume(0.2);
+  expect(track.enabled).toBe(true);
+  expect(track._setVolume).toHaveBeenLastCalledWith(0.2);
+  createCallPlatform(prefs).playVoice('caio', stream, { muted: false });
+  expect(track._setVolume).toHaveBeenLastCalledWith(1);
 });

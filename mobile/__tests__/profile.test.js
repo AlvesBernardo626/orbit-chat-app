@@ -8,6 +8,7 @@ import { YouScreen } from '../src/screens/YouScreen';
 import { createAccountStore } from '../src/state/accountStore';
 import { createServices } from '../src/state/createServices';
 import { createFakeApi } from './helpers/fakeApi';
+import { createFakeNative, createFakePrefs } from './helpers/fakeCalls';
 import { createFakeApp, message, person } from './helpers/app';
 import { settle, show } from './helpers/screen';
 
@@ -142,7 +143,9 @@ test('signing out clears conversations, friends and drafts', async () => {
     'conversations:list': { conversations: [{ type: 'dm', id: 'bia', lastMessage: message('bia', 'oi'), unread: 1, mentioned: false }] },
   });
   const store = { load: async () => null, save: async () => {}, clear: async () => {} };
-  const { session, account, chat, composer } = createServices({ api: server, store, uploadFile: jest.fn() });
+  const { session, account, chat, composer } = createServices({
+    api: server, store, uploadFile: jest.fn(), native: createFakeNative(), prefs: createFakePrefs(),
+  });
   await session.start();
   await session.login({ username: 'ana', password: 'x' });
   await settle();

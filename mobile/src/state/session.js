@@ -7,6 +7,7 @@ export function createSession({ connection, emit, socket, store, retryMs = 3000 
   let token = null;
   const listeners = new Set();
   const signedIn = [];
+  const leaving = [];
   const signedOut = [];
 
   function set(patch) {
@@ -27,6 +28,7 @@ export function createSession({ connection, emit, socket, store, retryMs = 3000 
   }
 
   async function leave(notice = null) {
+    leaving.forEach((handler) => handler());
     hold(null);
     signedOut.forEach((handler) => handler());
     set({ phase: 'signedOut', notice, recoveryCode: null });
@@ -62,6 +64,7 @@ export function createSession({ connection, emit, socket, store, retryMs = 3000 
 
   async function logout() {
     const old = token;
+    leaving.forEach((handler) => handler());
     hold(null);
     if (old) emit('auth:logout', { token: old }).catch(() => {});
     socket.disconnect();
@@ -79,6 +82,8 @@ export function createSession({ connection, emit, socket, store, retryMs = 3000 
       return () => listeners.delete(listener);
     },
     onSignedIn(handler) { signedIn.push(handler); },
+    /** While the server still knows who this is; may be called twice. */
+    onLeaving(handler) { leaving.push(handler); },
     onSignedOut(handler) { signedOut.push(handler); },
     getToken: () => token,
     start,

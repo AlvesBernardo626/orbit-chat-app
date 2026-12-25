@@ -8,3 +8,9 @@ jest.mock('@react-native-documents/picker', () => ({
 }));
 jest.mock('./specs/NativeOrbitImages', () => ({ __esModule: true, default: { toDataUrl: jest.fn(async () => 'data:image/jpeg;base64,QUJD') } }));
 jest.mock('./specs/NativeOrbitDownloads', () => ({ __esModule: true, default: { download: jest.fn(async () => {}) } }));
+jest.mock('./specs/NativeOrbitPrefs', () => ({ __esModule: true, default: { get: jest.fn(() => null), set: jest.fn() } }));
+jest.mock('./specs/NativeOrbitCalls', () => ({
+  __esModule: true,
+  default: Object.fromEntries(['start', 'update', 'stop', 'setRoute', 'ring', 'stopRinging', 'onRoutes', 'onAction', 'onHold']
+    .map((name) => [name, jest.fn(() => ({ remove() {} }))])),
+}));

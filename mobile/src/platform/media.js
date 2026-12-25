@@ -15,9 +15,19 @@ function screenPixels() {
   return { width: width * scale, height: height * scale };
 }
 
+/** In this library stopping a track only mutes it: Android goes on recording,
+ * and showing that it does, until the track is released. */
+function releaseOnStop(stream) {
+  stream.getTracks().forEach((track) => {
+    const stop = track.stop.bind(track);
+    track.stop = () => { stop(); track.release(); };
+  });
+  return stream;
+}
+
 async function getMicrophone() {
   try {
-    return await mediaDevices.getUserMedia({ audio: true });
+    return releaseOnStop(await mediaDevices.getUserMedia({ audio: true }));
   } catch (err) {
     throw toDesktopError(err);
   }

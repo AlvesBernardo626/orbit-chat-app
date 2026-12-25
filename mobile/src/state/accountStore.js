@@ -52,6 +52,9 @@ export function createAccountStore({ emit, on }) {
   on('friend:updated', () => { refreshFriends().catch(() => {}); }); // a drop brings everything back anyway
   on('group:created', (group) => set({ groups: withOne(state.groups, group) }));
   on('group:updated', (group) => set({ groups: withOne(state.groups, group) }));
+  on('call:group-roster', ({ groupId, participantIds }) => set({
+    groups: changed(state.groups, groupId, { activeCallMemberIds: participantIds }),
+  }));
   on('group:deleted', ({ groupId }) => set({ groups: without(state.groups, groupId) }));
 
   return {
