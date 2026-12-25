@@ -11,27 +11,18 @@ Desde a versão 1.1.0 o Orbit não é mais distribuído como um `.exe` portátil
 
 Isso só funciona para quem instalou pelo instalador (não existe mais o modo portátil). O repositório precisa continuar **público** no GitHub para o app conseguir checar releases sem precisar de nenhum token.
 
-## Passo a passo para lançar uma nova versão
+## Lançar uma nova versão
 
-1. Confirme que `shared/constants.js` está com a URL do servidor hospedado.
-2. Suba o número de versão em `package.json` (campo `"version"`) — o auto-update só dispara se a versão nova for maior que a instalada. Ex: `1.1.0` → `1.1.1`.
-3. Gere o instalador:
-   ```
-   npm run dist
-   ```
-4. Isso gera em `dist/`:
-   - `Orbit Setup <versão>.exe` — o instalador em si
-   - `Orbit Setup <versão>.exe.blockmap`
-   - `latest.yml` — o "manifesto" que o app de todo mundo consulta pra saber se tem versão nova
-5. Crie uma nova [Release no GitHub](https://github.com/AlvesBernardo626/orbit-chat-app/releases/new):
-   - **Tag**: exatamente `v<versão>` (ex: `v1.1.1`) — o "v" na frente é obrigatório
-   - Anexe os **3 arquivos** gerados no passo 4 (o `.exe`, o `.blockmap` e o `latest.yml`)
-   - Publique a release
-6. Pronto — todo mundo que já tem o Orbit instalado vai receber a atualização sozinho, sem precisar reinstalar nada. Quem ainda não tem o app, baixa o instalador dessa mesma página de Releases uma única vez.
+A publicação é automática (`.github/workflows/release.yml`):
 
-## Atualizando o servidor depois
+1. Suba a versão: `npm version 1.5.3 --no-git-tag-version` (sempre maior que a anterior, senão ninguém recebe a atualização).
+2. Faça commit e push na `main`.
 
-Se você alterar código em `server/` ou `shared/`, dê push pro GitHub — o Render redesploya sozinho a cada push na branch conectada. Não precisa gerar um novo instalador a não ser que tenha mudado algo do lado do cliente (`main.js`, `preload.js`, `renderer/`).
+A partir daí o GitHub roda os testes, gera o instalador, espera o Render colocar esse mesmo commit no ar e só então publica a release com os 3 arquivos que o auto-update usa. Acompanhe na aba **Actions** do repositório.
+
+Um push na `main` sem mudar a versão atualiza só o servidor. Isso basta quando a mudança está apenas em `server/`.
+
+O deploy do servidor é feito pelo Render e depende de **Settings → Auto-Deploy** estar em **On Commit** no serviço `orbit-signaling`. Fazer deploy de um commit específico pelo painel desliga essa opção.
 
 ## Alguém esqueceu a senha
 

@@ -25,7 +25,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
   // user), which needs room for one attachment per message frame.
   const io = new Server(httpServer, { cors: { origin: '*' }, maxHttpBufferSize: MAX_FILE_BYTES + 512 * 1024 });
 
-  app.get('/health', (req, res) => res.json({ ok: true }));
+  app.get('/health', (req, res) => res.json({ ok: true, commit: process.env.RENDER_GIT_COMMIT || null }));
 
   // Attachment ids are random 128-bit tokens, so a link is only reachable by
   // people who were sent it. Only well-known raster images render inline;

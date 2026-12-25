@@ -1,0 +1,89 @@
+# Every push runs the tests. On main, a version in package.json that has no
+# release yet is also built and published, and installed apps update themselves.
+name: Testar e publicar
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verificar se a versão já foi publicada
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          releases=$(gh release list --limit 200 --json tagName --jq '.[].tagName')
+          if grep -qxF "v$version" <<< "$releases"; then
+            echo "v$version já existe: nada a publicar."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.publish == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Gerar o instalador
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          node -e "if (!require('./shared/constants').IS_REMOTE_SERVER) throw new Error('SERVER_URL aponta para localhost')"
+          npm ci
+          npm run dist -- --publish never
+
+      # The new app may depend on the new server, so it only goes out once
+      # Render is running this same commit.
+      - name: Esperar o servidor novo entrar no ar
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          url=$(node -p "require('./shared/constants').SERVER_URL")
+          for _ in $(seq 60); do
+            if curl -s -m 30 "$url/health" | grep -qF "$GITHUB_SHA"; then
+              echo "Servidor atualizado."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::O Render não publicou este commit em 15 minutos. Confira o deploy no Render e rode este job de novo."
+          exit 1
+
+      - name: Publicar a release
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          gh release create "v$v" --target "$GITHUB_SHA" --title "Orbit $v" --generate-notes \
+            "dist/Orbit-Setup-$v.exe" "dist/Orbit-Setup-$v.exe.blockmap" dist/latest.yml
