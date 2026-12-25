@@ -164,26 +164,33 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       };
     }
 
-    socket.on('auth:register', async ({ username, password, confirmPassword }, ack) => {
+    socket.on('auth:register', async ({ username, password, confirmPassword } = {}, ack) => {
       if (password !== confirmPassword) return ack && ack({ error: 'password_mismatch' });
       const result = await db.createAccount({ username, password });
       if (result.error) return ack && ack({ error: result.error });
-      ack && ack(await joinSession(result.user));
+      const token = await db.createSession(result.user.id);
+      ack && ack({ ...(await joinSession(result.user)), token });
     });
 
-    socket.on('auth:login', async ({ username, password }, ack) => {
+    socket.on('auth:login', async ({ username, password } = {}, ack) => {
       const result = await db.authenticate({ username, password });
       if (result.error) return ack && ack({ error: result.error });
-      ack && ack(await joinSession(result.user));
+      const token = await db.createSession(result.user.id);
+      ack && ack({ ...(await joinSession(result.user)), token });
     });
 
-    // Silent relogin using the id saved locally after a previous successful
-    // login/register — lets the app skip the login screen until the user
-    // explicitly logs out, without storing the password on disk.
-    socket.on('auth:session', async ({ id }, ack) => {
-      const user = await db.getUserById(id);
+    // Silent relogin using the token saved locally after a previous
+    // successful login/register — lets the app skip the login screen until
+    // the user explicitly logs out, without storing the password on disk.
+    socket.on('auth:session', async ({ token } = {}, ack) => {
+      const user = await db.getUserBySession(token);
       if (!user) return ack && ack({ error: 'not_found' });
       ack && ack(await joinSession(user));
+    });
+
+    socket.on('auth:logout', async ({ token } = {}, ack) => {
+      await db.deleteSession(token);
+      ack && ack({ ok: true });
     });
 
     socket.on('ice:config', async (_payload, ack) => {

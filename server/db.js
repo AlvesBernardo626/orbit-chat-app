@@ -7,7 +7,13 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
 const REPLY_SNIPPET = 160;
 const SALT_ROUNDS = 10;
+const SESSION_IDLE_MS = 90 * 24 * 60 * 60 * 1000;
 const NO_ID = { projection: { _id: 0 } };
+
+// Only the hash is stored, so reading the database doesn't hand out logins.
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
 
 function pickColor(seed) {
   const palettes = [
@@ -39,6 +45,7 @@ async function createDb(mongoUri) {
   const friendships = db.collection('friendships');
   const messages = db.collection('messages');
   const groups = db.collection('groups');
+  const sessions = db.collection('sessions');
   // Attachments live in GridFS inside the same Atlas database, so they
   // survive Render redeploys (its disk is wiped on every deploy).
   const bucket = new GridFSBucket(db, { bucketName: 'attachments' });
@@ -55,6 +62,8 @@ async function createDb(mongoUri) {
     messages.createIndex({ groupId: 1 }),
     groups.createIndex({ id: 1 }, { unique: true }),
     groups.createIndex({ members: 1 }),
+    sessions.createIndex({ tokenHash: 1 }, { unique: true }),
+    sessions.createIndex({ lastUsedAt: 1 }, { expireAfterSeconds: SESSION_IDLE_MS / 1000 }),
     fileDocs.createIndex({ 'metadata.fileId': 1 }, { unique: true }),
   ]);
 
@@ -115,6 +124,31 @@ async function createDb(mongoUri) {
     if (!ok) return { error: 'invalid_credentials' };
     delete user._id;
     return { user };
+  }
+
+  // --- Sessions ---
+  // User ids are visible to other people, so staying logged in relies on a
+  // random token that only the logged-in app and this server ever see.
+  async function createSession(userId) {
+    const token = crypto.randomBytes(32).toString('hex');
+    const now = new Date();
+    await sessions.insertOne({ tokenHash: hashToken(token), userId, createdAt: now, lastUsedAt: now });
+    return token;
+  }
+
+  async function getUserBySession(token) {
+    if (typeof token !== 'string') return null;
+    const tokenHash = hashToken(token);
+    // MongoDB's TTL cleanup runs with a delay, so expiry is also checked here.
+    const oldest = new Date(Date.now() - SESSION_IDLE_MS);
+    const session = await sessions.findOne({ tokenHash, lastUsedAt: { $gt: oldest } }, NO_ID);
+    if (!session) return null;
+    await sessions.updateOne({ tokenHash }, { $set: { lastUsedAt: new Date() } });
+    return getUserById(session.userId);
+  }
+
+  async function deleteSession(token) {
+    if (typeof token === 'string') await sessions.deleteOne({ tokenHash: hashToken(token) });
   }
 
   async function getUserById(id) {
@@ -456,6 +490,9 @@ async function createDb(mongoUri) {
   return {
     createAccount,
     authenticate,
+    createSession,
+    getUserBySession,
+    deleteSession,
     getUserById,
     getUserByUsernameTag,
     updateUserProfile,

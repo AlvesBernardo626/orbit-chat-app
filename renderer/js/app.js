@@ -1,4 +1,4 @@
-import { emit, on, socket } from './api.js';
+import { emit, on, socket, connection } from './api.js';
 import { callManager } from './call.js';
 import { groupCallManager } from './groupCall.js';
 import { startIceRefresh } from './iceServers.js';
@@ -277,9 +277,10 @@ async function boot() {
   requestAnimationFrame(speakingLoop);
 
   const saved = await window.orbit.session.load();
-  if (saved && saved.id) {
+  if (saved && saved.token) {
     try {
-      const res = await emit('auth:session', { id: saved.id });
+      const res = await emit('auth:session', { token: saved.token });
+      connection.setToken(saved.token);
       onLoggedIn(res);
       return;
     } catch {
@@ -287,7 +288,19 @@ async function boot() {
     }
   }
   dom.onboarding.hidden = false;
-  showAuthView('register');
+  showAuthView(saved ? 'login' : 'register');
+  // Sessions saved before 1.5.2 (or expired ones) can't be restored.
+  if (saved) showLoginNotice('Sua sessão terminou. Entre novamente com sua senha.');
+}
+
+function showLoginNotice(text) {
+  dom.loginError.textContent = text;
+  dom.loginError.hidden = false;
+}
+
+async function rememberSession(token) {
+  connection.setToken(token);
+  await window.orbit.session.save({ token });
 }
 
 // ---------------- Auth (create account / log in) ----------------
@@ -356,7 +369,7 @@ async function submitRegister() {
   dom.registerError.hidden = true;
   try {
     const res = await emit('auth:register', { username, password, confirmPassword });
-    await window.orbit.session.save({ id: res.user.id });
+    await rememberSession(res.token);
     onLoggedIn(res);
   } catch (err) {
     const messages = {
@@ -379,7 +392,7 @@ async function submitLogin() {
   dom.loginError.hidden = true;
   try {
     const res = await emit('auth:login', { username, password });
-    await window.orbit.session.save({ id: res.user.id });
+    await rememberSession(res.token);
     onLoggedIn(res);
   } catch (err) {
     dom.loginError.textContent = err.message === 'invalid_credentials'
@@ -393,6 +406,9 @@ async function submitLogin() {
 async function logout() {
   callManager.endCall();
   groupCallManager.leaveCall();
+  const saved = await window.orbit.session.load();
+  connection.setToken(null);
+  if (saved && saved.token) emit('auth:logout', { token: saved.token }).catch(() => {});
   await window.orbit.session.clear();
   socket.disconnect();
   socket.connect();
@@ -452,6 +468,52 @@ async function onLoggedIn(res) {
     state.groups = groupsRes.groups;
     renderDmList();
   } catch { /* ignore */ }
+}
+
+connection.onExpired(async () => {
+  await logout();
+  showLoginNotice('Sua sessão terminou. Entre novamente com sua senha.');
+});
+
+// Back online after a drop: refresh everything that may have changed while
+// realtime events weren't reaching this app.
+connection.onRestored(async (res) => {
+  startIceRefresh(res.iceServers);
+  state.currentUser = res.user;
+  state.friends = res.friends;
+  state.incoming = res.incoming;
+  state.outgoing = res.outgoing;
+  renderFriends();
+  try {
+    state.groups = (await emit('groups:list')).groups;
+    await Promise.all([
+      ...Object.entries(state.conversations).map(([withUserId, conv]) => (
+        catchUp(conv, 'messages:history', { withUserId }, isViewing('dm', withUserId)))),
+      ...Object.entries(state.groupConversations).map(([groupId, conv]) => (
+        catchUp(conv, 'group:messages:history', { groupId }, isViewing('group', groupId)))),
+    ]);
+  } catch { /* dropped again — the next reconnect retries */ }
+  renderDmList();
+  updateNavUnreadDot();
+  if (state.activeTab !== 'chat') return;
+  if (state.selectedType === 'dm') renderChatMessages();
+  if (state.selectedType === 'group') renderGroupChatMessages();
+});
+
+function isViewing(type, id) {
+  const selectedId = type === 'dm' ? state.selectedPeerId : state.selectedGroupId;
+  return state.activeTab === 'chat' && state.selectedType === type && selectedId === id;
+}
+
+async function catchUp(conv, event, payload, viewing) {
+  if (conv.messages === null) return;
+  const { messages } = await emit(event, payload);
+  const known = new Set(conv.messages.map((m) => m.id));
+  const missed = messages.filter((m) => !known.has(m.id) && m.from !== state.currentUser.id);
+  conv.messages = messages;
+  if (viewing) return;
+  conv.unread += missed.length;
+  if (missed.some(mentionsMe)) conv.mentioned = true;
 }
 
 let realtimeBound = false;
