@@ -29,6 +29,6 @@ contextBridge.exposeInMainWorld('orbit', {
     onPickRequest: (callback) => {
       ipcRenderer.on('screenshare:pick-request', (_event, sources) => callback(sources));
     },
-    choose: (sourceId) => ipcRenderer.invoke('screenshare:pick-response', sourceId),
+    choose: (sourceId, withAudio) => ipcRenderer.invoke('screenshare:pick-response', sourceId, withAudio),
   },
 });

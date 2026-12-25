@@ -149,9 +149,15 @@ ipcMain.handle('shell:open-external', (event, url) => {
   }
 });
 
-ipcMain.handle('screenshare:pick-response', (event, sourceId) => {
+// Plain loopback records everything the computer plays, including the call
+// itself, so friends would hear their own voices back. On Windows this
+// Chromium device leaves Orbit's own sound out. Electron doesn't document it:
+// recheck it when upgrading Electron.
+const SHARE_AUDIO = process.platform === 'win32' ? 'loopbackWithoutChrome' : 'loopback';
+
+ipcMain.handle('screenshare:pick-response', (event, sourceId, withAudio) => {
   if (pendingSourceResolve) {
-    pendingSourceResolve(sourceId || null);
+    pendingSourceResolve({ sourceId: sourceId || null, withAudio: !!withAudio });
     pendingSourceResolve = null;
   }
   return true;
@@ -166,13 +172,13 @@ function setupDisplayMediaHandler() {
       });
       const forRenderer = sources.map((s) => ({ id: s.id, name: s.name, thumbnail: s.thumbnail.toDataURL() }));
       mainWindow.webContents.send('screenshare:pick-request', forRenderer);
-      const chosenId = await new Promise((resolve) => { pendingSourceResolve = resolve; });
-      const chosen = chosenId ? sources.find((s) => s.id === chosenId) : null;
+      const { sourceId, withAudio } = await new Promise((resolve) => { pendingSourceResolve = resolve; });
+      const chosen = sourceId ? sources.find((s) => s.id === sourceId) : null;
       if (!chosen) {
         callback({});
         return;
       }
-      callback({ video: chosen, audio: 'loopback' });
+      callback(withAudio ? { video: chosen, audio: SHARE_AUDIO } : { video: chosen });
     } catch (err) {
       console.error('[orbit] erro ao capturar tela:', err);
       callback({});

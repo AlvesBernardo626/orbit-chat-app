@@ -7,6 +7,7 @@ import {
   escapeHtml, linkifyHtml, initials, avatarStyle, bannerStyle, statusLabel, statusDotClass,
   formatTime, formatDayTime, formatJoinDate, toast, el,
 } from './ui.js';
+import { getStoredQuality, setStoredQuality } from './shareQuality.js';
 import { EMOJI_CATEGORIES } from './emojiData.js';
 import { ColorWheel } from './colorWheel.js';
 
@@ -207,6 +208,8 @@ const dom = {
   pickerModal: document.getElementById('screenshare-picker-modal'),
   pickerSources: document.getElementById('picker-sources'),
   pickerCancel: document.getElementById('picker-cancel'),
+  pickerQuality: document.getElementById('picker-quality'),
+  pickerAudio: document.getElementById('picker-audio'),
 
   createGroupModal: document.getElementById('create-group-modal'),
   createGroupName: document.getElementById('create-group-name'),
@@ -1009,6 +1012,12 @@ function wireStaticHandlers() {
   dom.callBarEnd.addEventListener('click', () => endActiveCall());
 
   // Screen share picker
+  dom.pickerQuality.querySelectorAll('[data-quality]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setStoredQuality(btn.dataset.quality);
+      renderPickerQuality();
+    });
+  });
   dom.pickerCancel.addEventListener('click', () => {
     window.orbit.screenShare.choose(null);
     dom.pickerModal.hidden = true;
@@ -3100,7 +3109,15 @@ function tickTimers() {
 }
 
 // ---------------- Screen share picker ----------------
+function renderPickerQuality() {
+  const current = getStoredQuality();
+  dom.pickerQuality.querySelectorAll('[data-quality]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.quality === current);
+  });
+}
+
 function showScreenSharePicker(sources) {
+  renderPickerQuality();
   dom.pickerSources.innerHTML = sources.map((s) => `
     <div class="picker-source" data-source-id="${s.id}">
       <img src="${s.thumbnail}" alt="">
@@ -3108,7 +3125,7 @@ function showScreenSharePicker(sources) {
     </div>`).join('');
   dom.pickerSources.querySelectorAll('[data-source-id]').forEach((node) => {
     node.addEventListener('click', () => {
-      window.orbit.screenShare.choose(node.dataset.sourceId);
+      window.orbit.screenShare.choose(node.dataset.sourceId, dom.pickerAudio.checked);
       dom.pickerModal.hidden = true;
     });
   });

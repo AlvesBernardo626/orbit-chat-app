@@ -207,7 +207,7 @@ class GroupCallManager {
       emit('screenshare:group-state', { groupId: this.groupId, sharing: true }).catch(() => {});
       this._notify();
     } catch (err) {
-      if (err.name !== 'NotAllowedError') toast('Não foi possível compartilhar a tela', 'err');
+      if (err.name !== 'NotAllowedError') toast('Não foi possível compartilhar a tela. Tente sem o som do computador.', 'err');
     }
   }
 

@@ -410,6 +410,13 @@
     <div class="picker-card">
       <div class="picker-title">Escolha o que compartilhar</div>
       <div id="picker-sources" class="picker-sources"></div>
+      <div class="field-label">Qualidade</div>
+      <div id="picker-quality" class="segmented picker-quality">
+        <button data-quality="smooth" title="Até 1080p a 60 quadros por segundo">Jogos e vídeos</button>
+        <button data-quality="sharp" title="Até 1440p a 15 quadros por segundo">Texto nítido</button>
+        <button data-quality="light" title="Até 720p a 30 quadros por segundo">Internet lenta</button>
+      </div>
+      <label class="picker-audio"><input id="picker-audio" type="checkbox" checked> Transmitir o som do computador</label>
       <button id="picker-cancel" class="btn btn-ghost btn-block">Cancelar</button>
     </div>
   </div>
