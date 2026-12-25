@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { RTCPeerConnection, RTCView } from 'react-native-webrtc';
+import NativeOrbitCalls from '../../specs/NativeOrbitCalls';
+import { nextRoute } from '../platform/audioRoutes';
 import { captureScreen, getMicrophone } from '../platform/media';
 import { colors, fonts } from '../theme';
 
@@ -58,12 +60,30 @@ export function DiagnosticsScreen() {
 
   useEffect(() => () => stopTest.current(), []);
 
-  async function start() {
+  /** background: only the microphone, with the service that keeps calls alive. */
+  async function start({ background = false } = {}) {
     const streams = [];
     let loop;
     let timer;
+    let routes = null;
+    let route = '';
+    const listeners = background ? [
+      NativeOrbitCalls.onRoutes(({ routes: now }) => {
+        route = nextRoute(routes, now, route);
+        routes = now;
+        NativeOrbitCalls.setRoute(route);
+        console.log('orbit-diagnostico saídas', JSON.stringify(now), route);
+      }),
+      NativeOrbitCalls.onAction((action) => {
+        console.log('orbit-diagnostico botão', action);
+        if (action === 'hangUp') stopTest.current();
+      }),
+      NativeOrbitCalls.onHold((held) => console.log('orbit-diagnostico ligação comum', held)),
+    ] : [];
     const stop = () => {
       clearInterval(timer);
+      listeners.forEach((listener) => listener.remove());
+      if (background) NativeOrbitCalls.stop();
       if (loop) loop.close();
       streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
       setScreenUrl(null);
@@ -74,12 +94,17 @@ export function DiagnosticsScreen() {
     setMessage('');
     try {
       streams.push(await getOrExplain(getMicrophone, 'Você não permitiu usar o microfone.'));
-      const screen = await getOrExplain(captureScreen, 'Você não permitiu transmitir a tela.');
-      streams.push(screen);
-      screen.getVideoTracks()[0].addEventListener('ended', () => {
-        stop();
-        setMessage('O Android encerrou a transmissão.');
-      });
+      if (background) {
+        await NativeOrbitCalls.start('Teste');
+        NativeOrbitCalls.update('Teste', false, Date.now());
+      } else {
+        const screen = await getOrExplain(captureScreen, 'Você não permitiu transmitir a tela.');
+        streams.push(screen);
+        screen.getVideoTracks()[0].addEventListener('ended', () => {
+          stop();
+          setMessage('O Android encerrou a transmissão.');
+        });
+      }
       loop = await startLoop(streams, (stream) => setScreenUrl(stream.toURL()));
     } catch (err) {
       stop();
@@ -106,9 +131,14 @@ export function DiagnosticsScreen() {
       <Text style={styles.text}>
         Transmite o microfone e a tela deste celular para ele mesmo.
       </Text>
-      <Pressable style={styles.button} accessibilityLabel={label} onPress={running ? () => stopTest.current() : start}>
+      <Pressable style={styles.button} accessibilityLabel={label} onPress={running ? () => stopTest.current() : () => start()}>
         <Text style={styles.buttonText}>{label}</Text>
       </Pressable>
+      {running ? null : (
+        <Pressable style={styles.button} accessibilityLabel="Testar serviço" onPress={() => start({ background: true })}>
+          <Text style={styles.buttonText}>Testar serviço</Text>
+        </Pressable>
+      )}
       {message ? <Text style={styles.strong}>{message}</Text> : null}
       {numbers ? (
         <Text style={styles.strong}>
