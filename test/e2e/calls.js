@@ -1,6 +1,9 @@
 // Drives three real Orbit windows through calls, dropped connections and
 // screen shares, against a local server with a fake database. Needs a desktop
 // session, so it runs by hand (npm run test:calls) rather than in CI.
+//
+//   npm run test:calls -- devices      only the account open in two places
+//   ORBIT_OLD_APP=<Orbit.exe>          a published version in some windows
 const assert = require('node:assert/strict');
 
 const PORT = 4732; // the only local port the app's content policy allows
@@ -13,7 +16,8 @@ const { createWindows, sleep } = require('./windows');
 
 const DEADLINE_MS = 150000;
 const NAMES = ['ana', 'bia', 'caio'];
-const { openWindow, closeAll } = createWindows('call', NAMES);
+const OLD_APP = process.env.ORBIT_OLD_APP;
+const { openWindow, closeAll } = createWindows('call', [...NAMES, 'ana (2)']);
 
 // What the checks below use inside each window.
 async function exposeCalls({ run, base }) {
@@ -22,7 +26,9 @@ async function exposeCalls({ run, base }) {
     const services = await import(base + 'services.js');
     window.one = services.callManager;
     window.many = services.groupCallManager;
+    window.calls = services.calls;
     window.net = services.socket;
+    window.says = (text) => document.body.innerText.includes(text);
     const received = async (pc, kind) => {
       let bytes = 0;
       (await pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === kind) bytes += s.bytesReceived; });
@@ -83,8 +89,9 @@ async function createAccounts() {
     await call(other.socket, 'friend:respond', { friendshipId: target.friendshipId, accept: true });
   }
   const { group } = await call(ana.socket, 'group:create', { name: 'turma', memberIds: others.map((u) => u.user.id) });
+  const again = await call(connect(url), 'auth:login', { username: 'ana', password: 'senha-teste' });
   users.forEach((u) => u.socket.disconnect());
-  return { users, group };
+  return { users, group, anaAgain: again.token };
 }
 
 async function oneToOne(a, b, biaUser) {
@@ -152,13 +159,73 @@ async function groupOfThree(a, b, c, group) {
   await b.until(`many.state === 'idle'`, 'para de tocar quando a chamada esvazia');
 }
 
+/** `a` and `a2` are the same person. `a2` and `b` may be an older version. */
+async function twoDevices({ a, a2, b, c }, [ana, bia], group) {
+  const callAna = `one.startCall(${JSON.stringify(ana.user)})`;
+  const talking = `one.pc && one.pc.connectionState === 'connected' && flows(one.pc, 'audio')`;
+  await b.run(callAna);
+  await a.until(`one.state === 'ringing'`, 'toca no primeiro aparelho');
+  await a2.until(`one.state === 'ringing'`, 'toca no segundo aparelho');
+  await a.run('one.acceptIncoming()');
+  await a2.until(`one.state === 'idle'`, 'o segundo para de tocar');
+  await a.until(talking, 'o áudio chega a quem atendeu');
+  await b.until(talking, 'o áudio chega a quem ligou');
+
+  await a2.run(`one.startCall(${JSON.stringify(bia.user)})`);
+  await a2.until(`one.state === 'idle'`, 'o segundo aparelho não consegue ligar');
+  if (!OLD_APP) await a2.until(`says('Você já está em uma chamada em outro aparelho')`, 'e diz por quê');
+  await c.run(callAna);
+  await c.until(`one.state === 'idle' && says('ana está em outra chamada')`, 'quem liga lê que ela está em outra chamada');
+  assert.equal(await a2.run('one.state'), 'idle');
+  assert.equal(await a.run('one.state'), 'connected');
+
+  await dropServerConnection(a);
+  await a.run(`one.toggleMic()`);
+  await b.until('one.remoteMicMuted', 'depois da queda os sinais ainda chegam');
+  await a.until(`net.connected && one.state === 'connected'`, 'a chamada segue no mesmo aparelho');
+  await a.run('one.toggleMic()');
+  await b.until(talking, 'o áudio continua');
+  assert.equal(await a2.run('one.state'), 'idle');
+
+  await c.run(`many.startGroupCall(${JSON.stringify(group)})`);
+  await c.until(`many.state === 'connected'`, 'caio chama o grupo');
+  await sleep(500);
+  assert.deepEqual([await a.run('many.state'), await a2.run('many.state'), await b.run('many.state')], ['idle', 'idle', 'idle']);
+  await c.run('many.leaveCall()');
+  await b.run('one.endCall()');
+  await a.until(`one.state === 'idle' && !one.localStream`, 'desligar solta o microfone');
+
+  await c.run(`many.startGroupCall(${JSON.stringify(group)})`);
+  await a.until(`many.state === 'ringing'`, 'o grupo toca no primeiro aparelho');
+  await a2.until(`many.state === 'ringing'`, 'o grupo toca no segundo aparelho');
+  await a.run('many.declineIncoming()');
+  await a2.until(`many.state === 'idle'`, 'recusar em um para o outro');
+  await c.run('many.leaveCall()');
+
+  await b.run(callAna);
+  await a.until(`one.state === 'ringing'`, 'toca de novo');
+  await a.run('one.acceptIncoming()');
+  await b.until(talking, 'conectada de novo');
+  await a.run(`document.getElementById('logout-btn').click()`);
+  await b.until(`one.state === 'idle'`, 'sair da conta desliga');
+}
+
 async function main() {
   await startServer('fake://calls', { port: PORT });
-  const { users, group } = await createAccounts();
-  const [a, b, c] = await Promise.all(users.map((u, i) => openWindow(i, u.token, exposeCalls)));
-  await oneToOne(a, b, users[1].user);
-  const bia = await openWindow(1, users[1].token, exposeCalls);
-  await groupOfThree(a, bia, c, group);
+  const { users, group, anaAgain } = await createAccounts();
+  const tokens = [...users.map((u) => u.token), anaAgain];
+  const start = (index, app) => openWindow(index, tokens[index], exposeCalls, app);
+  const only = process.argv[2];
+  if (only !== 'devices') {
+    const [a, b, c] = await Promise.all([start(0), start(1), start(2)]);
+    await oneToOne(a, b, users[1].user);
+    await groupOfThree(a, await start(1), c, group);
+    await closeAll();
+  }
+  if (only !== 'calls') {
+    const [a, b, c, a2] = await Promise.all([start(0), start(1, OLD_APP), start(2), start(3, OLD_APP)]);
+    await twoDevices({ a, a2, b, c }, users, group);
+  }
 }
 
 async function finish(err) {

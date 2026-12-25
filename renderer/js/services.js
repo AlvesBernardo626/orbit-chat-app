@@ -1,8 +1,7 @@
 // The desktop app's connection to the server and its calls, one of each.
 import { createApi } from '../../shared/client/api.js';
 import { createIceServers } from '../../shared/client/iceServers.js';
-import { CallManager } from '../../shared/client/call.js';
-import { GroupCallManager } from '../../shared/client/groupCall.js';
+import { createCalls } from '../../shared/client/calls.js';
 import { toast } from './ui.js';
 import { captureScreen, tuneShare, getMicrophone, playVoice, trackSpeaking } from './platform.js';
 
@@ -15,7 +14,7 @@ const platform = {
   rtc: { RTCPeerConnection, RTCSessionDescription, MediaStream },
   getMicrophone, captureScreen, tuneShare, playVoice, trackSpeaking,
 };
-const callManager = new CallManager(platform);
-const groupCallManager = new GroupCallManager(platform);
+const calls = createCalls(platform);
+const { direct: callManager, group: groupCallManager } = calls;
 
-export { socket, connection, emit, on, iceServers, callManager, groupCallManager };
+export { socket, connection, emit, on, iceServers, calls, callManager, groupCallManager };

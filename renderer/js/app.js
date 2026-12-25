@@ -1,4 +1,4 @@
-import { emit, on, socket, connection, iceServers, callManager, groupCallManager } from './services.js';
+import { emit, on, socket, connection, iceServers, calls, callManager, groupCallManager } from './services.js';
 import { getStoredVolume, setStoredVolume, getStoredShareVolume, setStoredShareVolume } from './volume.js';
 import {
   escapeHtml, initials, avatarStyle, bannerStyle, statusLabel, statusDotClass,
@@ -553,8 +553,7 @@ async function submitLogin() {
 }
 
 async function logout() {
-  callManager.endCall();
-  groupCallManager.leaveCall();
+  calls.hangUp();
   const saved = await window.orbit.session.load();
   connection.setToken(null);
   if (saved && saved.token) emit('auth:logout', { token: saved.token }).catch(() => {});
@@ -634,7 +633,7 @@ connection.onExpired(async () => {
 // realtime events weren't reaching this app.
 connection.onRestored(async (res) => {
   iceServers.start(res.iceServers);
-  groupCallManager.rejoin();
+  calls.restored();
   state.currentUser = res.user;
   state.friends = res.friends;
   state.incoming = res.incoming;
@@ -742,7 +741,6 @@ function bindRealtimeEvents() {
 
   on('group:deleted', ({ groupId }) => {
     state.groups = state.groups.filter((g) => g.id !== groupId);
-    if (groupCallManager.groupId === groupId) groupCallManager.leaveCall();
     if (state.selectedType === 'group' && state.selectedGroupId === groupId) {
       state.selectedType = null;
       state.selectedGroupId = null;

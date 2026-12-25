@@ -24,12 +24,13 @@ function createWindows(prefix, names) {
     throw new Error('a janela não abriu');
   }
 
-  async function openWindow(index, token, setup) {
+  /** app: a packaged Orbit.exe to open instead of this source. */
+  async function openWindow(index, token, setup, app) {
     fs.mkdirSync(profileDir(index), { recursive: true });
     fs.writeFileSync(path.join(profileDir(index), 'session.json'), JSON.stringify({ token }));
     const port = 9380 + index;
-    const proc = spawn(require('electron'), [
-      ROOT, `--profile=${profileName(index)}`, `--remote-debugging-port=${port}`,
+    const proc = spawn(app || require('electron'), [
+      ...(app ? [] : [ROOT]), `--profile=${profileName(index)}`, `--remote-debugging-port=${port}`,
       '--use-fake-device-for-media-stream', '--mute-audio',
     ], { stdio: 'ignore' });
     processes.push(proc);
