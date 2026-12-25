@@ -10,6 +10,7 @@
     "recovery-code": "node --env-file-if-exists=atlas-credentials.env server/recovery-code.js",
     "test": "node --test \"test/*.test.js\"",
     "test:calls": "node test/e2e/calls.js",
+    "test:chat": "node test/e2e/chat.js",
     "dist": "electron-builder --win nsis"
   },
   "author": "",

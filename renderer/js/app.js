@@ -5,6 +5,7 @@ import {
   formatTime, formatDayTime, formatJoinDate, toast, el,
 } from './ui.js';
 import { getStoredQuality, setStoredQuality, setShareVolume } from './platform.js';
+import { createChatStore } from '../../shared/client/chatStore.js';
 import {
   SEND_ERRORS, extractMentions, splitRichText, suggestMentions, mentionsMe, isInlineImage, previewText,
   dayLabel, dayKey, continues, formatBytes, parseFriendTag,
@@ -31,8 +32,6 @@ const state = {
   selectedType: null, // 'dm' | 'group' | null
   selectedPeerId: null,
   selectedGroupId: null,
-  conversations: {}, // peerId -> { messages: [] | null, unread: number }
-  groupConversations: {}, // groupId -> { messages: [] | null, unread: number }
   callViewExpanded: true,
   pendingAutoShare: null,
   pendingGroupContext: null, // { peerId } when creating a group from an active DM call
@@ -49,6 +48,9 @@ const state = {
   sending: false,
   mention: null, // { start, end, items, index } while the @ autocomplete is open
 };
+
+// Last messages, unread counts and histories, the same on every device.
+const chat = createChatStore({ emit, on, getMyId: () => state.currentUser && state.currentUser.id });
 
 const dom = {
   onboarding: document.getElementById('onboarding-screen'),
@@ -556,6 +558,7 @@ async function logout() {
   connection.setToken(null);
   if (saved && saved.token) emit('auth:logout', { token: saved.token }).catch(() => {});
   await window.orbit.session.clear();
+  chat.reset();
   socket.disconnect();
   socket.connect();
 
@@ -569,8 +572,6 @@ async function logout() {
     selectedType: null,
     selectedPeerId: null,
     selectedGroupId: null,
-    conversations: {},
-    groupConversations: {},
     callViewExpanded: true,
     pendingAutoShare: null,
     pendingGroupContext: null,
@@ -609,6 +610,7 @@ async function onLoggedIn(res) {
   renderFriends();
   renderDmList();
   switchTab('friends');
+  chat.load().catch(() => {}); // lost with the connection: comes back with it
 
   try {
     const groupsRes = await emit('groups:list');
@@ -634,35 +636,39 @@ connection.onRestored(async (res) => {
   renderFriends();
   try {
     state.groups = (await emit('groups:list')).groups;
-    await Promise.all([
-      ...Object.entries(state.conversations).map(([withUserId, conv]) => (
-        catchUp(conv, 'messages:history', { withUserId }, isViewing('dm', withUserId)))),
-      ...Object.entries(state.groupConversations).map(([groupId, conv]) => (
-        catchUp(conv, 'group:messages:history', { groupId }, isViewing('group', groupId)))),
-    ]);
+    await chat.load();
   } catch { /* dropped again — the next reconnect retries */ }
   renderDmList();
-  updateNavUnreadDot();
-  if (state.activeTab !== 'chat') return;
-  if (state.selectedType === 'dm') renderChatMessages();
-  if (state.selectedType === 'group') renderGroupChatMessages();
 });
 
-function isViewing(type, id) {
-  const selectedId = type === 'dm' ? state.selectedPeerId : state.selectedGroupId;
-  return state.activeTab === 'chat' && state.selectedType === type && selectedId === id;
+function conversationKey(type, id) {
+  return `${type}:${id}`;
 }
 
-async function catchUp(conv, event, payload, viewing) {
-  if (conv.messages === null) return;
-  const { messages } = await emit(event, payload);
-  const known = new Set(conv.messages.map((m) => m.id));
-  const missed = messages.filter((m) => !known.has(m.id) && m.from !== state.currentUser.id);
-  conv.messages = messages;
-  if (viewing) return;
-  conv.unread += missed.length;
-  if (missed.some((m) => mentionsMe(m, state.currentUser.id))) conv.mentioned = true;
+function conversation(type, id) {
+  return chat.get().conversations[conversationKey(type, id)] || null;
 }
+
+function selectedConversation() {
+  return conversation(state.selectedType, state.selectedType === 'group' ? state.selectedGroupId : state.selectedPeerId);
+}
+
+// A conversation only counts as being read while this window is in front:
+// one left open on the desk must not silence the phone.
+function syncViewing() {
+  const conv = state.activeTab === 'chat' && document.hasFocus() ? selectedConversation() : null;
+  chat.setViewing(conv && conv.key);
+}
+window.addEventListener('focus', syncViewing);
+window.addEventListener('blur', syncViewing);
+
+let drawnMessages = null;
+chat.subscribe(() => {
+  if (!state.currentUser) return;
+  renderDmList();
+  updateNavUnreadDot();
+  if (state.activeTab === 'chat' && currentMessages() !== drawnMessages) renderChatMessages();
+});
 
 let realtimeBound = false;
 function bindRealtimeEvents() {
@@ -671,6 +677,12 @@ function bindRealtimeEvents() {
   // once — they read live `state.*` on every call, not a stale snapshot.
   if (realtimeBound) return;
   realtimeBound = true;
+  // Changed on another device of mine.
+  on('account:updated', ({ user }) => {
+    state.currentUser = user;
+    renderProfile();
+  });
+
   on('presence:update', ({ userId, status }) => {
     const friend = state.friends.find((f) => f.id === userId);
     if (friend) friend.status = status;
@@ -705,25 +717,10 @@ function bindRealtimeEvents() {
   });
 
   on('message:receive', (message) => {
-    const peerId = message.from;
-    const conv = state.conversations[peerId] || (state.conversations[peerId] = { messages: null, unread: 0 });
-    if (conv.messages === null) conv.messages = [];
-    conv.messages.push(message);
-    if (state.activeTab === 'chat' && state.selectedType === 'dm' && state.selectedPeerId === peerId) {
-      renderChatMessages();
-    } else {
-      conv.unread += 1;
-      if (mentionsMe(message, state.currentUser.id)) {
-        conv.mentioned = true;
-        const sender = currentFriend(peerId);
-        toast(`${sender ? sender.username : 'Alguém'} mencionou você`);
-      }
-    }
-    renderDmList();
-    updateNavUnreadDot();
+    if (!mentionsMe(message, state.currentUser.id) || isReading('dm', message.from)) return;
+    const sender = currentFriend(message.from);
+    toast(`${sender ? sender.username : 'Alguém'} mencionou você`);
   });
-
-  on('message:edited', (message) => applyMessageEdit(message));
 
   on('group:created', (group) => {
     if (!state.groups.some((g) => g.id === group.id)) state.groups.push(group);
@@ -740,12 +737,12 @@ function bindRealtimeEvents() {
 
   on('group:deleted', ({ groupId }) => {
     state.groups = state.groups.filter((g) => g.id !== groupId);
-    delete state.groupConversations[groupId];
     if (groupCallManager.groupId === groupId) groupCallManager.leaveCall();
     if (state.selectedType === 'group' && state.selectedGroupId === groupId) {
       state.selectedType = null;
       state.selectedGroupId = null;
       toast('Este grupo foi excluído');
+      syncViewing();
     }
     renderDmList();
     if (state.activeTab === 'chat') renderChatMain();
@@ -765,24 +762,16 @@ function bindRealtimeEvents() {
   });
 
   on('group:message:receive', (message) => {
-    const groupId = message.groupId;
-    const conv = state.groupConversations[groupId] || (state.groupConversations[groupId] = { messages: null, unread: 0 });
-    if (conv.messages === null) conv.messages = [];
-    conv.messages.push(message);
-    if (state.activeTab === 'chat' && state.selectedType === 'group' && state.selectedGroupId === groupId) {
-      renderGroupChatMessages();
-    } else {
-      conv.unread += 1;
-      if (mentionsMe(message, state.currentUser.id)) {
-        conv.mentioned = true;
-        const group = currentGroup(groupId);
-        const sender = group && group.members.find((m) => m.id === message.from);
-        toast(`${sender ? sender.username : 'Alguém'} mencionou ${message.mentionAll ? 'todos' : 'você'} em ${group ? group.name : 'um grupo'}`);
-      }
-    }
-    renderDmList();
-    updateNavUnreadDot();
+    if (!mentionsMe(message, state.currentUser.id) || isReading('group', message.groupId)) return;
+    const group = currentGroup(message.groupId);
+    const sender = group && group.members.find((m) => m.id === message.from);
+    toast(`${sender ? sender.username : 'Alguém'} mencionou ${message.mentionAll ? 'todos' : 'você'} em ${group ? group.name : 'um grupo'}`);
   });
+}
+
+function isReading(type, id) {
+  const conv = selectedConversation();
+  return state.activeTab === 'chat' && document.hasFocus() && !!conv && conv.type === type && conv.id === id;
 }
 
 // ---------------- Tabs ----------------
@@ -791,6 +780,7 @@ function switchTab(tab) {
   document.querySelectorAll('.tab-panel').forEach((panel) => {
     panel.hidden = panel.id !== `tab-${tab}`;
   });
+  syncViewing();
   renderDmList();
   renderUserPanel();
 }
@@ -798,7 +788,7 @@ function switchTab(tab) {
 // Groups get their own unread badges on the rail; the home orbit's dot only
 // tracks direct messages.
 function updateNavUnreadDot() {
-  dom.chatUnreadDot.hidden = !Object.values(state.conversations).some((c) => c.unread > 0);
+  dom.chatUnreadDot.hidden = !Object.values(chat.get().conversations).some((c) => c.type === 'dm' && c.unread > 0);
 }
 
 function openDm(peerId) {
@@ -1537,7 +1527,7 @@ function renderDmList() {
 function renderRail(activeGroup) {
   dom.railHome.classList.toggle('active', !activeGroup);
   dom.railGroups.innerHTML = state.groups.map((g) => {
-    const conv = state.groupConversations[g.id];
+    const conv = conversation('group', g.id);
     const unread = conv ? conv.unread : 0;
     const live = (g.activeCallMemberIds || []).length > 0;
     const groupLike = groupAsAvatarLike(g);
@@ -1560,9 +1550,8 @@ function renderHomeSidebar() {
   const rows = state.friends
     .filter((f) => !state.dmSearch || f.username.toLowerCase().includes(state.dmSearch))
     .map((f) => {
-      const conv = state.conversations[f.id];
-      const lastMsg = conv && conv.messages && conv.messages.length ? conv.messages[conv.messages.length - 1] : null;
-      return { id: f.id, entity: f, lastMsg, unread: conv ? conv.unread : 0, mentioned: !!(conv && conv.mentioned) };
+      const conv = conversation('dm', f.id);
+      return { id: f.id, entity: f, lastMsg: conv && conv.lastMessage, unread: conv ? conv.unread : 0, mentioned: !!(conv && conv.mentioned) };
     });
   rows.sort((a, b) => (b.lastMsg?.createdAt || 0) - (a.lastMsg?.createdAt || 0));
 
@@ -1770,45 +1759,25 @@ function memberName(group, userId) {
   return member ? member.username : 'Alguém';
 }
 
-async function selectConversation(peerId) {
-  if (state.selectedType !== 'dm' || state.selectedPeerId !== peerId) resetComposer();
-  state.selectedType = 'dm';
-  state.selectedPeerId = peerId;
-  state.selectedGroupId = null;
-  state.editingMessageId = null;
-  const conv = state.conversations[peerId] || (state.conversations[peerId] = { messages: null, unread: 0 });
-  if (conv.messages === null) {
-    try {
-      const res = await emit('messages:history', { withUserId: peerId });
-      conv.messages = res.messages;
-    } catch {
-      conv.messages = [];
-    }
-  }
-  conv.unread = 0;
-  conv.mentioned = false;
-  renderDmList();
-  updateNavUnreadDot();
-  renderChatMain();
+function selectConversation(peerId) {
+  return showConversation('dm', peerId);
 }
 
-async function selectGroupConversation(groupId) {
-  if (state.selectedType !== 'group' || state.selectedGroupId !== groupId) resetComposer();
-  state.selectedType = 'group';
-  state.selectedGroupId = groupId;
-  state.selectedPeerId = null;
+function selectGroupConversation(groupId) {
+  return showConversation('group', groupId);
+}
+
+async function showConversation(type, id) {
+  const selectedId = state.selectedType === 'group' ? state.selectedGroupId : state.selectedPeerId;
+  if (state.selectedType !== type || selectedId !== id) resetComposer();
+  state.selectedType = type;
+  state.selectedPeerId = type === 'dm' ? id : null;
+  state.selectedGroupId = type === 'group' ? id : null;
   state.editingMessageId = null;
-  const conv = state.groupConversations[groupId] || (state.groupConversations[groupId] = { messages: null, unread: 0 });
-  if (conv.messages === null) {
-    try {
-      const res = await emit('group:messages:history', { groupId });
-      conv.messages = res.messages;
-    } catch {
-      conv.messages = [];
-    }
-  }
-  conv.unread = 0;
-  conv.mentioned = false;
+  try {
+    await chat.open(conversationKey(type, id));
+  } catch { /* opening it again tries again */ }
+  syncViewing();
   renderDmList();
   updateNavUnreadDot();
   renderChatMain();
@@ -1851,7 +1820,7 @@ function renderChatMain() {
     dom.chatEmpty.hidden = true;
     dom.chatTextView.hidden = false;
     renderGroupChatHeader(group);
-    renderGroupChatMessages();
+    renderChatMessages();
     return;
   }
 
@@ -1991,17 +1960,10 @@ const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const MAX_ATTACHMENTS = 10;
 
 function renderChatMessages() {
-  const conv = state.conversations[state.selectedPeerId];
-  renderMessageList((conv && conv.messages) || []);
+  drawnMessages = currentMessages();
+  renderMessageList(drawnMessages);
 }
 
-function renderGroupChatMessages() {
-  const conv = state.groupConversations[state.selectedGroupId];
-  renderMessageList((conv && conv.messages) || []);
-}
-
-// Everyone who can appear in the open conversation (you included), with
-// their freshest known profile data.
 function conversationPeople() {
   if (state.selectedType === 'group') {
     const group = currentGroup(state.selectedGroupId);
@@ -2230,11 +2192,10 @@ function wireMessageActions(container) {
   if (editWrap) wireMessageEditInput(editWrap.querySelector('.msg-edit-input'));
 }
 
+const NO_MESSAGES = [];
 function currentMessages() {
-  const conv = state.selectedType === 'group'
-    ? state.groupConversations[state.selectedGroupId]
-    : state.conversations[state.selectedPeerId];
-  return (conv && conv.messages) || [];
+  const conv = selectedConversation();
+  return (conv && conv.messages) || NO_MESSAGES;
 }
 
 function startReply(id) {
@@ -2264,12 +2225,12 @@ function jumpToMessage(id) {
 
 function startEditingMessage(id) {
   state.editingMessageId = id;
-  if (state.selectedType === 'group') renderGroupChatMessages(); else renderChatMessages();
+  renderChatMessages();
 }
 
 function cancelEditingMessage() {
   state.editingMessageId = null;
-  if (state.selectedType === 'group') renderGroupChatMessages(); else renderChatMessages();
+  renderChatMessages();
 }
 
 function wireMessageEditInput(input) {
@@ -2297,26 +2258,10 @@ async function submitMessageEdit(id, text) {
   if (!trimmed && !hasFiles) { toast('A mensagem não pode ficar vazia', 'err'); return; }
   state.editingMessageId = null;
   try {
-    const res = await emit('message:edit', { id, text: trimmed, ...extractMentions(trimmed, conversationPeople(), mentionScope()) });
-    applyMessageEdit(res.message);
+    await chat.edit(id, { text: trimmed, ...extractMentions(trimmed, conversationPeople(), mentionScope()) });
   } catch {
     toast('Não foi possível editar a mensagem', 'err');
-    if (state.selectedType === 'group') renderGroupChatMessages(); else renderChatMessages();
-  }
-}
-
-function applyMessageEdit(message) {
-  if (message.groupId) {
-    const conv = state.groupConversations[message.groupId];
-    const idx = conv && conv.messages ? conv.messages.findIndex((m) => m.id === message.id) : -1;
-    if (idx >= 0) conv.messages[idx] = message;
-    if (state.selectedType === 'group' && state.selectedGroupId === message.groupId) renderGroupChatMessages();
-  } else {
-    const peerId = message.from === state.currentUser.id ? message.to : message.from;
-    const conv = state.conversations[peerId];
-    const idx = conv && conv.messages ? conv.messages.findIndex((m) => m.id === message.id) : -1;
-    if (idx >= 0) conv.messages[idx] = message;
-    if (state.selectedType === 'dm' && state.selectedPeerId === peerId) renderChatMessages();
+    renderChatMessages();
   }
 }
 
@@ -2609,7 +2554,7 @@ async function sendMessage() {
     for (let i = 0; i < files.length; i++) {
       renderPendingAttachments(files.length > 1 ? `Enviando ${i + 1} de ${files.length}...` : 'Enviando...');
       const f = files[i];
-      const res = await emit('file:upload', { name: f.name, type: f.type, data: f.data });
+      const res = await emit('file:upload', { name: f.name, type: f.type, data: f.data }, { failOnDrop: true });
       attachmentIds.push(res.file.id);
     }
     const payload = {
@@ -2619,28 +2564,12 @@ async function sendMessage() {
       ...extractMentions(text, conversationPeople(), mentionScope()),
     };
 
-    if (target.type === 'group') {
-      const res = await emit('group:message:send', { groupId: target.id, ...payload });
-      const conv = state.groupConversations[target.id] || (state.groupConversations[target.id] = { messages: [], unread: 0 });
-      if (conv.messages === null) conv.messages = [];
-      conv.messages.push(res.message);
-    } else {
-      const res = await emit('message:send', { to: target.id, ...payload });
-      const conv = state.conversations[target.id] || (state.conversations[target.id] = { messages: [], unread: 0 });
-      if (conv.messages === null) conv.messages = [];
-      conv.messages.push(res.message);
-    }
+    await chat.send(conversationKey(target.type, target.id), payload);
 
     dom.chatInput.value = '';
     dom.chatInput.style.height = 'auto';
     state.sending = false;
     resetComposer();
-    const stillHere = (target.type === 'group' && state.selectedGroupId === target.id)
-      || (target.type === 'dm' && state.selectedPeerId === target.id);
-    if (stillHere) {
-      if (target.type === 'group') renderGroupChatMessages(); else renderChatMessages();
-    }
-    renderDmList();
   } catch (err) {
     toast(SEND_ERRORS[err.message] || 'Não foi possível enviar a mensagem', 'err');
   } finally {
@@ -3184,7 +3113,6 @@ async function deleteCurrentGroup() {
   try {
     await emit('group:delete', { groupId });
     state.groups = state.groups.filter((g) => g.id !== groupId);
-    delete state.groupConversations[groupId];
     if (state.selectedType === 'group' && state.selectedGroupId === groupId) {
       state.selectedType = null;
       state.selectedGroupId = null;
