@@ -24,7 +24,7 @@ function fakeStore(initial, actions) {
 }
 
 /** Everything a screen needs, with invented people and conversations. */
-export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME } = {}) {
+export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn() } = {}) {
   const api = createFakeApi();
   const listeners = {};
   api.socket.on = (event, handler) => { listeners[event] = handler; };
@@ -38,7 +38,7 @@ export function createFakeApp({ friends = [], groups = [], incoming = [], outgoi
     open: jest.fn(async () => {}), setViewing: jest.fn(), send: jest.fn(async () => ({})), edit: jest.fn(async () => ({})), load: jest.fn(async () => {}),
   });
   const session = { getToken: () => 'token', logout: jest.fn(), createRecoveryCode: jest.fn(async () => {}) };
-  const composer = createComposerStore({ chat, upload: jest.fn(async (file) => ({ id: `id-${file.name}` })) });
+  const composer = createComposerStore({ chat, upload });
   const navigation = { navigate: jest.fn(), goBack: jest.fn(), popToTop: jest.fn(), setOptions: jest.fn() };
   return {
     api, account, chat, session, composer, navigation,

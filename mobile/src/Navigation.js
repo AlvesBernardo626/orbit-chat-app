@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Icon } from './components/Icon';
 import { ChatScreen } from './screens/ChatScreen';
 import { ConversationsScreen } from './screens/ConversationsScreen';
+import { ImageScreen } from './screens/ImageScreen';
 import { useApp } from './state/AppContext';
 import { useStore } from './state/useStore';
 import { colors, fonts } from './theme';
@@ -48,6 +49,7 @@ export function Navigation() {
       <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }}>
         <Stack.Screen name="Inicio" component={Home} />
         <Stack.Screen name="Chat" component={ChatScreen} />
+        <Stack.Screen name="Imagem" component={ImageScreen} options={{ animation: 'fade' }} />
       </Stack.Navigator>
     </NavigationContainer>
   );

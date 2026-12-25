@@ -1,13 +1,16 @@
 // What is being written in each conversation, kept while the app is open,
 // and the messages on their way to the server.
 import { extractMentions } from '@shared/chatText';
+import { MAX_FILE_BYTES } from '../platform/files';
 
-const BLANK = { text: '', replyTo: null, editing: null, sending: [] };
+const MAX_FILES = 10;
+const BLANK = { text: '', replyTo: null, editing: null, files: [], sending: [] };
 
-export function createComposerStore({ chat }) {
+/** upload(file, onProgress) → { id } */
+export function createComposerStore({ chat, upload }) {
   let state = {};
   let account = 0;
-  let sent = 0;
+  let made = 0;
   const listeners = new Set();
 
   const of = (key) => state[key] || BLANK;
@@ -17,18 +20,36 @@ export function createComposerStore({ chat }) {
     listeners.forEach((listener) => listener());
   }
 
+  function newId(kind) {
+    made += 1;
+    return `${kind}-${made}`;
+  }
+
+  /** Adds what fits; returns the names of the files left out. */
+  function addFiles(key, picked) {
+    const files = [...of(key).files];
+    const skipped = [];
+    picked.forEach((file) => {
+      if (files.length >= MAX_FILES || file.size > MAX_FILE_BYTES) skipped.push(file.name);
+      else files.push({ ...file, id: newId('file') });
+    });
+    change(key, { files });
+    return skipped;
+  }
+
   function stopEditing(key) {
     const { editing } = of(key);
     if (editing) change(key, { editing: null, text: editing.draft });
   }
 
   /** What a failed message leaves goes before what was written since. */
-  function giveBack(key, { text, replyTo }) {
+  function giveBack(key, { text, replyTo, files }) {
     const now = of(key);
     const current = now.editing ? now.editing.draft : now.text;
     const joined = [text, current].filter(Boolean).join('\n');
     change(key, {
       replyTo: now.replyTo || replyTo,
+      files: [...files, ...now.files].slice(0, MAX_FILES),
       ...(now.editing ? { editing: { ...now.editing, draft: joined } } : { text: joined }),
     });
   }
@@ -52,23 +73,37 @@ export function createComposerStore({ chat }) {
 
   async function send(key, people, scope) {
     const mine = account;
-    const { text: written, replyTo } = of(key);
+    const { text: written, replyTo, files: chosen } = of(key);
     const text = written.trim();
-    sent += 1;
-    const id = `sending-${sent}`;
+    const files = [...chosen];
+    const id = newId('sending');
     change(key, {
-      text: '', replyTo: null, sending: [...of(key).sending, { id, from: scope.myId, text, replyTo, createdAt: Date.now() }],
+      text: '',
+      replyTo: null,
+      files: [],
+      sending: [...of(key).sending, { id, from: scope.myId, text, replyTo, attachments: chosen, progress: null, createdAt: Date.now() }],
     });
+    const report = (progress) => {
+      if (mine === account) change(key, { sending: of(key).sending.map((m) => (m.id === id ? { ...m, progress } : m)) });
+    };
     const settle = () => change(key, { sending: of(key).sending.filter((m) => m.id !== id) });
     try {
+      for (let i = 0; i < files.length; i += 1) {
+        const at = (part) => report({ number: i + 1, of: files.length, percent: Math.round(part * 100) });
+        at(0);
+        // Kept, so trying again does not send it twice.
+        if (!files[i].sentId) files[i] = { ...files[i], sentId: (await upload(files[i], at)).id };
+        if (mine !== account) return;
+      }
+      report(null);
       await chat.send(key, {
-        text, replyToId: replyTo ? replyTo.id : null, attachmentIds: [], ...extractMentions(text, people, scope),
+        text, replyToId: replyTo ? replyTo.id : null, attachmentIds: files.map((f) => f.sentId), ...extractMentions(text, people, scope),
       });
       if (mine === account) settle();
     } catch (err) {
       if (mine !== account) return;
       settle();
-      giveBack(key, { text, replyTo });
+      giveBack(key, { text, replyTo, files });
       throw err;
     }
   }
@@ -85,6 +120,11 @@ export function createComposerStore({ chat }) {
       stopEditing(key);
       change(key, { replyTo: message });
     },
+    addFiles,
+    removeFile: (key, id) => change(key, { files: of(key).files.filter((f) => f.id !== id) }),
+    roomForFiles: (key) => MAX_FILES - of(key).files.length,
+    /** The text stays for when the person comes back; files are chosen again. */
+    leave: (key) => { if (of(key).files.length) change(key, { files: [] }); },
     cancelReply: (key) => change(key, { replyTo: null }),
     edit(key, message) {
       stopEditing(key);

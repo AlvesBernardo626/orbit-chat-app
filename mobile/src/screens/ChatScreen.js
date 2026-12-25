@@ -13,6 +13,7 @@ import { MessageRow } from '../components/MessageRow';
 import { Sheet } from '../components/Sheet';
 import { useApp } from '../state/AppContext';
 import { aboutLine, conversationWith } from '../state/conversations';
+import { fileUrl } from '../platform/files';
 import { useAppInFront } from '../state/usePresence';
 import { useStore } from '../state/useStore';
 import { colors, fonts } from '../theme';
@@ -49,7 +50,7 @@ export function ChatScreen({ navigation, route }) {
         </View>
       </View>
       <ConnectionBar />
-      <Conversation key={key} conversationKey={key} people={people} isGroup={isGroup} myId={known.me.id} />
+      <Conversation key={key} conversationKey={key} people={people} isGroup={isGroup} myId={known.me.id} navigation={navigation} />
     </SafeAreaView>
   );
 }
@@ -67,7 +68,7 @@ function Viewing({ conversationKey, chat }) {
   return null;
 }
 
-function Conversation({ conversationKey: key, people, isGroup, myId }) {
+function Conversation({ conversationKey: key, people, isGroup, myId, navigation }) {
   const { chat, composer, account } = useApp();
   const { conversations } = useStore(chat);
   useStore(composer);
@@ -83,6 +84,11 @@ function Conversation({ conversationKey: key, people, isGroup, myId }) {
     chat.open(key).catch((err) => { if (err.message !== 'disconnected') setFailed(true); });
   }, [chat, key]);
   useEffect(load, [load]);
+  useEffect(() => () => composer.leave(key), [composer, key]);
+
+  const openImage = useCallback(({ id, name, type }) => {
+    navigation.navigate('Imagem', { url: fileUrl(id), name, type });
+  }, [navigation]);
 
   // Newest first, because the list is drawn upside down.
   const rows = useMemo(() => {
@@ -108,8 +114,9 @@ function Conversation({ conversationKey: key, people, isGroup, myId }) {
       isGroup={isGroup}
       myId={myId}
       onHold={item.sending ? undefined : setHeld}
+      onOpenImage={openImage}
     />
-  ), [people, account, isGroup, myId]);
+  ), [people, account, isGroup, myId, openImage]);
 
   let body;
   if (failed && !messages) {

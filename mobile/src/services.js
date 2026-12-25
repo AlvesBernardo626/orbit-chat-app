@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 import { createApi } from '@shared/api';
 import { createChatStore } from '@shared/chatStore';
 import { SERVER_URL } from '@server';
+import { uploadFile } from './platform/files';
 import { reconnectSooner } from './platform/reconnect';
 import { secureStore } from './platform/secureStore';
 import { createAccountStore } from './state/accountStore';
@@ -16,7 +17,10 @@ reconnectSooner(api.socket);
 const session = createSession({ ...api, store: secureStore });
 const account = createAccountStore(api);
 const chat = createChatStore({ emit: api.emit, on: api.on, getMyId: () => account.get().me?.id });
-const composer = createComposerStore({ chat });
+const composer = createComposerStore({
+  chat,
+  upload: (file, onProgress) => uploadFile(file, { token: session.getToken(), onProgress }),
+});
 
 session.onSignedIn((response) => {
   account.apply(response);

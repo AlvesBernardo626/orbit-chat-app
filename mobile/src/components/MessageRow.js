@@ -3,6 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { dayLabel, mentionsMe, previewText, splitRichText } from '@shared/chatText';
 import { formatTime } from '@shared/labels';
 import { colors, fonts } from '../theme';
+import { Attachments } from './Attachments';
 import { Avatar } from './Avatar';
 import { Icon } from './Icon';
 import { notify } from './Notice';
@@ -11,8 +12,14 @@ const PHOTO = 40;
 
 const openLink = (url) => Linking.openURL(url).catch(() => notify('Não foi possível abrir o link'));
 
+const sendingText = (progress) => {
+  if (!progress) return 'Enviando...';
+  const which = progress.of > 1 ? ` ${progress.number} de ${progress.of}` : '';
+  return `Enviando${which}... ${progress.percent}%`;
+};
+
 /** One message; `first` shows who wrote it, `newDay` the date above it. */
-export const MessageRow = memo(function MessageRow({ message, author, first, newDay, people, isGroup, myId, sending, onHold }) {
+export const MessageRow = memo(function MessageRow({ message, author, first, newDay, people, isGroup, myId, sending, onHold, onOpenImage }) {
   const name = author ? author.username : 'Alguém';
   const mine = message.from === myId;
   return (
@@ -41,10 +48,14 @@ export const MessageRow = memo(function MessageRow({ message, author, first, new
               {message.editedAt && <Text style={styles.edited}> (editada)</Text>}
             </Text>
           )}
+          {message.attachments && message.attachments.length > 0 && (
+            <Attachments files={message.attachments} onOpenImage={onOpenImage} onLongPress={onHold && (() => onHold(message))} />
+          )}
+          {!message.text && message.editedAt && <Text style={[styles.time, styles.edited]}>(editada)</Text>}
           {sending && (
             <View style={styles.status}>
               <Icon name="clock" size={14} color={colors.textSoft} />
-              <Text style={styles.time}>Enviando...</Text>
+              <Text style={styles.time}>{sendingText(message.progress)}</Text>
             </View>
           )}
         </View>

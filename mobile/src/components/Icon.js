@@ -16,6 +16,9 @@ const PATHS = {
   person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0',
   reply: 'M9 7L4 12l5 5M4.5 12H14a6 6 0 0 1 6 6v1',
   edit: 'M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19z',
+  file: 'M14 3H6v18h12V7zM14 3v4h4',
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.5L20 17M15 9.5h.01',
+  download: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
   copy: 'M9 9h11v11H9zM15 9V4H4v11h5',
 };
 

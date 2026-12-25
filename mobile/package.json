@@ -40,5 +40,13 @@
   "engines": {
     "node": ">= 22.11.0"
   },
-  "description": "App do Orbit para Android"
+  "description": "App do Orbit para Android",
+  "codegenConfig": {
+    "name": "OrbitSpecs",
+    "type": "modules",
+    "jsSrcsDir": "specs",
+    "android": {
+      "javaPackageName": "com.orbit.chat.mobile"
+    }
+  }
 }
