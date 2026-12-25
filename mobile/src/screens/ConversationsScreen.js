@@ -13,7 +13,9 @@ import { useStore } from '../state/useStore';
 import { colors, fonts } from '../theme';
 
 export function ConversationsScreen({ navigation }) {
-  const { account, chat } = useApp();
+  const { account, chat, calls } = useApp();
+  const call = useStore(calls);
+  const inCall = ({ entity, isGroup }) => (isGroup && entity.activeCallMemberIds?.length > 0) || (call.entity?.id === entity.id && call.phase !== 'idle');
   const people = useStore(account);
   const { conversations } = useStore(chat);
   const [search, setSearch] = useState('');
@@ -42,7 +44,7 @@ export function ConversationsScreen({ navigation }) {
       <FlatList
         data={rows}
         keyExtractor={(row) => row.key}
-        renderItem={({ item }) => <Row row={item} onPress={() => navigation.navigate('Chat', { key: item.key })} />}
+        renderItem={({ item }) => <Row row={item} inCall={inCall(item)} onPress={() => navigation.navigate('Chat', { key: item.key })} />}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}
         ListEmptyComponent={(
@@ -55,10 +57,11 @@ export function ConversationsScreen({ navigation }) {
   );
 }
 
-function Row({ row, onPress }) {
+function Row({ row, inCall, onPress }) {
   const { entity, isGroup, name, line, at, unread, mentioned } = row;
   const label = [
     name,
+    inCall && 'em chamada',
     unread > 0 && (unread === 1 ? '1 não lida' : `${unread} não lidas`),
     mentioned && 'mencionaram você',
   ].filter(Boolean).join(', ');
@@ -76,7 +79,9 @@ function Row({ row, onPress }) {
           {at > 0 && <Text style={styles.time}>{formatDayTime(at)}</Text>}
         </View>
         <View style={styles.line}>
-          <Text numberOfLines={1} style={[styles.preview, unread > 0 && styles.previewUnread]}>{line}</Text>
+          <Text numberOfLines={1} style={[styles.preview, unread > 0 && styles.previewUnread, inCall && styles.inCall]}>
+            {inCall ? 'Em chamada' : line}
+          </Text>
           {unread > 0 && (
             <Text style={[styles.badge, mentioned && styles.badgeMention]}>
               {mentioned ? '@ ' : ''}{unread > 99 ? '99+' : unread}
@@ -106,6 +111,7 @@ const styles = StyleSheet.create({
   time: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 13 },
   preview: { flex: 1, color: colors.textSoft, fontFamily: fonts.text, fontSize: 15 },
   previewUnread: { color: colors.text },
+  inCall: { color: colors.ok },
   badge: {
     color: '#fff', backgroundColor: colors.orbit, fontFamily: fonts.strong, fontSize: 13, textAlign: 'center',
     minWidth: 24, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 12, overflow: 'hidden',

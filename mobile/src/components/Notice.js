@@ -4,18 +4,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, fonts } from '../theme';
 
 const SHOWN_MS = 3600;
-let show = () => {};
+const hosts = new Set(); // one for the app, and one in what covers it
 
 /** Says something briefly at the top, where the keyboard never is. */
-export const notify = (text) => show({ text });
+export const notify = (text) => hosts.forEach((show) => show({ text }));
 
 export function NoticeHost() {
   const [notice, setNotice] = useState(null);
   const { top } = useSafeAreaInsets();
 
   useEffect(() => {
-    show = setNotice;
-    return () => { show = () => {}; };
+    hosts.add(setNotice);
+    return () => { hosts.delete(setNotice); };
   }, []);
 
   useEffect(() => {

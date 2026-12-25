@@ -21,6 +21,13 @@ function availabilityLabel(status) {
   return statusLabel(status);
 }
 
+/** How long a call has been going: 03:25. */
+function formatDuration(totalSeconds) {
+  const m = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+  const s = Math.floor(totalSeconds % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
 function formatTime(ts) {
   const d = new Date(ts);
   return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -42,4 +49,4 @@ function formatJoinDate(ts) {
   return new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export { initials, statusLabel, availabilityLabel, formatTime, formatDayTime, formatJoinDate };
+export { initials, statusLabel, availabilityLabel, formatDuration, formatTime, formatDayTime, formatJoinDate };

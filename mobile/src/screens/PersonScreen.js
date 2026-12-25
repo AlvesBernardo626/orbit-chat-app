@@ -14,7 +14,7 @@ import { colors, fonts } from '../theme';
 
 export function PersonScreen({ navigation, route }) {
   const { id } = route.params;
-  const { account } = useApp();
+  const { account, calls } = useApp();
   const known = useStore(account);
   // Ending the friendship may make them unknown; the profile stays open.
   const [atFirst] = useState(() => account.person(id));
@@ -34,6 +34,7 @@ export function PersonScreen({ navigation, route }) {
   const answer = (accept) => account
     .respond(known.incoming.find((p) => p.id === id).friendshipId, accept)
     .catch(() => notify('Não foi possível responder ao pedido'));
+  const call = async () => { if (await calls.callFriend(person)) navigation.navigate('Chamada'); };
   const remove = () => confirm({
     title: 'Remover amigo',
     text: `Remover ${person.username} dos seus amigos? Vocês deixam de poder trocar mensagens.`,
@@ -49,6 +50,7 @@ export function PersonScreen({ navigation, route }) {
         {relation === 'friend' && (
           <>
             <Button label="Mensagem" onPress={() => navigation.popTo('Chat', { key: `dm:${id}` })} />
+            <Button kind="quiet" label="Ligar" onPress={call} />
             <Button kind="quiet" label="Remover amigo" onPress={remove} />
           </>
         )}

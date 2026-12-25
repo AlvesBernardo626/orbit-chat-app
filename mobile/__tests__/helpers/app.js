@@ -6,6 +6,10 @@ export const person = (id, extra) => ({
   id, username: id, tag: '0001', status: 'online', statusMessage: '', avatar: { type: 'initials', color: ['#22d3c9', '#0e7c86'] }, ...extra,
 });
 export const ME = person('ana');
+export const NO_CALL = {
+  kind: null, phase: 'idle', entity: null, from: null, people: [], micMuted: false, deafened: false, held: false,
+  connectedAt: null, routes: [], route: '',
+};
 let clock = 0;
 export const message = (from, text, extra) => {
   clock += 1;
@@ -24,7 +28,7 @@ function fakeStore(initial, actions) {
 }
 
 /** Everything a screen needs, with invented people and conversations. */
-export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given } = {}) {
+export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given, call = {} } = {}) {
   const api = createFakeApi();
   const listeners = {};
   api.socket.on = (event, handler) => { listeners[event] = handler; };
@@ -37,16 +41,21 @@ export function createFakeApp({ friends = [], groups = [], incoming = [], outgoi
   const chat = fakeStore({ ready: true, conversations: byKey }, {
     open: jest.fn(async () => {}), setViewing: jest.fn(), send: jest.fn(async () => ({})), edit: jest.fn(async () => ({})), load: jest.fn(async () => {}),
   });
+  const calls = fakeStore({ ...NO_CALL, ...call }, {
+    ...Object.fromEntries(['decline', 'hangUp', 'toggleMic', 'toggleDeafen', 'setRoute', 'setVolume'].map((name) => [name, jest.fn()])),
+    ...Object.fromEntries(['callFriend', 'callGroup', 'accept'].map((name) => [name, jest.fn(async () => true)])),
+    volumeOf: jest.fn(() => 1), isSpeaking: jest.fn(() => false), makeGroup: jest.fn(() => true),
+  });
   const session = { getToken: () => 'token', logout: jest.fn(), createRecoveryCode: jest.fn(async () => {}) };
   const composer = createComposerStore({ chat, upload });
-  const navigation = { navigate: jest.fn(), goBack: jest.fn(), replace: jest.fn(), popToTop: jest.fn(), setOptions: jest.fn() };
+  const navigation = { navigate: jest.fn(), goBack: jest.fn(), replace: jest.fn(), popToTop: jest.fn(), popTo: jest.fn(), setOptions: jest.fn() };
+  const wrap = (element) => (
+    <AppContext.Provider value={{ api, account, chat, session, composer, calls }}>{element}</AppContext.Provider>
+  );
   return {
-    api, account, chat, session, composer, navigation,
+    api, account, chat, session, composer, navigation, calls, wrap,
+    callIs: (patch) => calls.set({ ...calls.get(), ...patch }),
     loseConnection: () => { api.socket.connected = false; listeners.disconnect(); },
-    screen: (Screen, params) => (
-      <AppContext.Provider value={{ api, account, chat, session, composer }}>
-        <Screen navigation={navigation} route={{ params }} />
-      </AppContext.Provider>
-    ),
+    screen: (Screen, params) => wrap(<Screen navigation={navigation} route={{ params }} />),
   };
 }

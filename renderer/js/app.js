@@ -2,7 +2,7 @@ import { emit, on, socket, connection, iceServers, calls, callManager, groupCall
 import { getStoredVolume, setStoredVolume, getStoredShareVolume, setStoredShareVolume } from './volume.js';
 import {
   escapeHtml, initials, avatarStyle, bannerStyle, statusLabel, statusDotClass,
-  formatTime, formatDayTime, formatJoinDate, toast, el, availabilityLabel,
+  formatDuration, formatTime, formatDayTime, formatJoinDate, toast, el, availabilityLabel,
 } from './ui.js';
 import { getStoredQuality, setStoredQuality, setShareVolume } from './platform.js';
 import { createChatStore } from '../../shared/client/chatStore.js';
@@ -2900,12 +2900,6 @@ function renderGroupCallView() {
 
   dom.callViewControls.innerHTML = callControlsHtml(cm, { canEscalate: false });
   wireCallControls(cm, () => cm.leaveCall());
-}
-
-function formatDuration(totalSeconds) {
-  const m = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
-  const s = Math.floor(totalSeconds % 60).toString().padStart(2, '0');
-  return `${m}:${s}`;
 }
 
 // ---------------- Speaking indicator ----------------

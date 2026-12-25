@@ -1,4 +1,4 @@
-import { Alert, Linking, PermissionsAndroid } from 'react-native';
+import { Alert, Linking, PermissionsAndroid, Platform } from 'react-native';
 
 /** Shows a question; answers whether the person agreed. */
 const agree = (title, text, no, yes) => new Promise((resolve) => {
@@ -18,6 +18,17 @@ export async function askPermission({ permission, title, text }) {
     Linking.openSettings().catch(() => {});
   }
   return answer === PermissionsAndroid.RESULTS.GRANTED;
+}
+
+/** Only the first time someone comes in; calls work without it. */
+export async function askNotificationsOnce(prefs) {
+  if (Platform.Version < 33 || prefs.get('asked:notifications')) return;
+  prefs.set('asked:notifications', 'yes');
+  await askPermission({
+    permission: PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+    title: 'Notificações',
+    text: 'O Orbit mostra a chamada em andamento nas notificações, com botões para silenciar e sair.',
+  });
 }
 
 export const askMicrophone = () => askPermission({

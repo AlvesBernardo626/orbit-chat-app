@@ -1,6 +1,6 @@
 import { initials } from '../../shared/client/labels.js';
 
-export { initials, statusLabel, availabilityLabel, formatTime, formatDayTime, formatJoinDate } from '../../shared/client/labels.js';
+export { initials, statusLabel, availabilityLabel, formatDuration, formatTime, formatDayTime, formatJoinDate } from '../../shared/client/labels.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')

@@ -1,0 +1,193 @@
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Avatar } from '../components/Avatar';
+import { CallButton } from '../components/CallButton';
+import { ConnectionBar } from '../components/ConnectionBar';
+import { Icon } from '../components/Icon';
+import { IconButton } from '../components/IconButton';
+import { Sheet } from '../components/Sheet';
+import { VolumeControl } from '../components/VolumeControl';
+import { useApp } from '../state/AppContext';
+import { useAppInFront } from '../state/usePresence';
+import { useCallTime } from '../state/useCallTime';
+import { useStore } from '../state/useStore';
+import { colors, fonts } from '../theme';
+
+const LOOK_EVERY_MS = 200;
+
+const ROUTES = {
+  speaker: { icon: 'speaker', name: () => 'Viva-voz' },
+  earpiece: { icon: 'phone', name: () => 'Ouvido' },
+  wired: { icon: 'headset', name: () => 'Fone com fio' },
+  bluetooth: { icon: 'bluetooth', name: (route) => route.name || 'Bluetooth' },
+};
+const isBuiltIn = ({ kind }) => kind === 'speaker' || kind === 'earpiece';
+
+export function CallScreen({ navigation }) {
+  const { calls, account } = useApp();
+  const call = useStore(calls);
+  const { phase, kind, entity, people, held, connectedAt } = call;
+  const { me } = useStore(account);
+  const time = useCallTime(connectedAt);
+  const [louder, setLouder] = useState(null); // whose volume is being changed
+  const watching = useIsFocused() && useAppInFront();
+
+  const going = phase === 'calling' || phase === 'connected';
+  useEffect(() => { if (!going) navigation.goBack(); }, [going, navigation]);
+  if (!going) return null;
+
+  const connected = phase === 'connected';
+  let about = 'Chamando...';
+  if (held) about = 'Em espera por causa de outra ligação';
+  else if (connected) about = time;
+  const sharing = people.filter((p) => p.sharing && p.id !== me.id);
+
+  return (
+    <SafeAreaView style={styles.screen}>
+      <View style={styles.header}>
+        <IconButton icon="back" label="Voltar" onPress={() => navigation.goBack()} />
+        <View style={styles.title}>
+          <Text accessibilityRole="header" numberOfLines={1} style={styles.name}>{entity.name || entity.username}</Text>
+          <Text style={[styles.about, held && styles.held]}>{about}</Text>
+        </View>
+        {connected && kind === 'direct'
+          ? <IconButton icon="groupAdd" label="Adicionar pessoas" onPress={() => navigation.navigate('NovoGrupo', { fromCall: true })} />
+          : <View style={styles.balance} />}
+      </View>
+      <ConnectionBar />
+
+      <ScrollView contentContainerStyle={styles.people}>
+        {people.map((p) => (
+          <Person
+            key={p.id}
+            person={p}
+            mine={p.id === me.id}
+            size={people.length > 4 ? 76 : 112}
+            watching={watching && connected}
+            onPress={() => setLouder(p)}
+          />
+        ))}
+        {sharing.map(({ id, user }) => (
+          <Text key={id} style={styles.notice}>{`${user.username} está transmitindo a tela`}</Text>
+        ))}
+        {connected && people.length === 1 && <Text style={styles.notice}>Esperando o pessoal</Text>}
+      </ScrollView>
+
+      <Controls call={call} />
+      <Sheet visible={!!louder} title={louder && `Volume de ${louder.user.username}`} onClose={() => setLouder(null)}>
+        {louder && <VolumeControl volume={calls.volumeOf(louder.id)} onChange={(volume) => calls.setVolume(louder.id, volume)} />}
+      </Sheet>
+    </SafeAreaView>
+  );
+}
+
+/** Whether they are talking, looked up only while someone can see it. */
+function useSpeaking(id, watching) {
+  const { calls } = useApp();
+  const [speaking, setSpeaking] = useState(false);
+  useEffect(() => {
+    if (!watching) return undefined;
+    const timer = setInterval(() => setSpeaking(calls.isSpeaking(id)), LOOK_EVERY_MS);
+    return () => { clearInterval(timer); setSpeaking(false); };
+  }, [calls, id, watching]);
+  return speaking;
+}
+
+function Person({ person: { id, user, muted }, mine, size, watching, onPress }) {
+  const speaking = useSpeaking(id, watching && !muted);
+  const name = `${user.username || 'Alguém'}${mine ? ' (você)' : ''}`;
+  const state = (muted && ', com o microfone desligado') || (speaking && ', falando') || '';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={name + state}
+      accessibilityHint={mine ? undefined : 'Muda o volume'}
+      disabled={mine}
+      onPress={onPress}
+      style={({ pressed }) => [styles.person, { width: size + 44 }, pressed && styles.pressed]}
+    >
+      <View style={[styles.ring, { borderRadius: size }, speaking && styles.speaking]}>
+        <Avatar entity={user} size={size} />
+        {muted && <View style={styles.muted}><Icon name="micOff" size={18} color="#fff" /></View>}
+      </View>
+      <Text numberOfLines={1} style={styles.personName}>{name}</Text>
+    </Pressable>
+  );
+}
+
+function Controls({ call: { phase, micMuted, deafened, routes, route } }) {
+  const { calls } = useApp();
+  const [choosing, setChoosing] = useState(false);
+  const current = routes.find((r) => r.id === route) || routes[0];
+  const look = ROUTES[current ? current.kind : 'speaker'];
+  const nameOf = (r) => ROUTES[r.kind].name(r);
+  const connected = phase === 'connected';
+  const onlyBuiltIn = routes.every(isBuiltIn);
+  const spoken = current && (isBuiltIn(current) ? nameOf(current).toLowerCase() : nameOf(current));
+
+  function changeRoute() {
+    if (onlyBuiltIn) calls.setRoute(routes.find((r) => r !== current).id);
+    else setChoosing(true);
+  }
+
+  return (
+    <View style={styles.controls}>
+      <CallButton
+        icon={micMuted ? 'micOff' : 'mic'}
+        look={micMuted ? 'off' : 'plain'}
+        label={micMuted ? 'Ativar microfone' : 'Silenciar microfone'}
+        caption="Microfone"
+        disabled={!connected}
+        onPress={calls.toggleMic}
+      />
+      <CallButton
+        icon={deafened ? 'soundOff' : 'sound'}
+        look={deafened ? 'off' : 'plain'}
+        label={deafened ? 'Voltar a ouvir' : 'Ensurdecer'}
+        caption="Ouvir"
+        disabled={!connected}
+        onPress={calls.toggleDeafen}
+      />
+      <CallButton
+        icon={look.icon}
+        label={current ? `Saída de som: ${spoken}` : 'Saída de som'}
+        caption={current ? nameOf(current) : 'Som'}
+        disabled={routes.length < 2}
+        onPress={changeRoute}
+      />
+      <CallButton icon="hangUp" look="end" label="Sair da chamada" caption="Sair" onPress={calls.hangUp} />
+      <Sheet
+        visible={choosing}
+        title="Saída de som"
+        actions={routes.map((r) => ({
+          label: nameOf(r), icon: ROUTES[r.kind].icon, selected: r === current, onPress: () => calls.setRoute(r.id),
+        }))}
+        onClose={() => setChoosing(false)}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.void },
+  header: { flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingHorizontal: 4 },
+  title: { flex: 1, alignItems: 'center' },
+  balance: { width: 48 },
+  name: { color: colors.text, fontFamily: fonts.strong, fontSize: 19 },
+  about: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 15, textAlign: 'center' },
+  held: { color: colors.away },
+  people: { flexGrow: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'center', justifyContent: 'center', gap: 12, padding: 16 },
+  person: { alignItems: 'center', gap: 10, paddingVertical: 10, borderRadius: 16 },
+  pressed: { backgroundColor: colors.panel },
+  ring: { padding: 4, borderWidth: 3, borderColor: 'transparent' },
+  speaking: { borderColor: colors.lilac },
+  muted: {
+    position: 'absolute', right: 0, bottom: 0, width: 32, height: 32, borderRadius: 16,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger, borderWidth: 2, borderColor: colors.void,
+  },
+  personName: { color: colors.text, fontFamily: fonts.text, fontSize: 16 },
+  notice: { width: '100%', color: colors.textSoft, fontFamily: fonts.text, fontSize: 16, textAlign: 'center' },
+  controls: { flexDirection: 'row', justifyContent: 'space-evenly', paddingHorizontal: 8, paddingTop: 12, paddingBottom: 20 },
+});

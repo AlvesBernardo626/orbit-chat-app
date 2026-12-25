@@ -5,8 +5,9 @@ import { colors, fonts } from '../theme';
 import { Icon } from './Icon';
 
 /** Actions that come up from the bottom of the screen.
- * actions: [{ label, icon, onPress, danger }] */
-export function Sheet({ visible, title, actions, onClose }) {
+ * actions: [{ label, icon, onPress, danger, selected }]; selected, when it
+ * is one of a list to choose from. children go above them. */
+export function Sheet({ visible, title, actions = [], onClose, children }) {
   const { bottom } = useSafeAreaInsets();
   // Android draws the keyboard over the sheet, and it would take the touches.
   useEffect(() => { if (visible) Keyboard.dismiss(); }, [visible]);
@@ -15,16 +16,19 @@ export function Sheet({ visible, title, actions, onClose }) {
       <Pressable accessibilityLabel="Fechar" style={styles.shade} onPress={onClose} />
       <View style={[styles.sheet, { paddingBottom: bottom + 12 }]}>
         {title && <Text numberOfLines={2} style={styles.title}>{title}</Text>}
-        {actions.map(({ label, icon, onPress, danger }) => (
+        {children}
+        {actions.map(({ label, icon, onPress, danger, selected }) => (
           <Pressable
             key={label}
             accessibilityRole="button"
             accessibilityLabel={label}
+            accessibilityState={selected === undefined ? undefined : { selected }}
             onPress={() => { onClose(); onPress(); }}
             style={({ pressed }) => [styles.action, pressed && styles.pressed]}
           >
             <Icon name={icon} color={danger ? colors.dangerText : colors.textSoft} />
             <Text style={[styles.label, danger && styles.danger]}>{label}</Text>
+            {selected && <Icon name="check" color={colors.lilac} />}
           </Pressable>
         ))}
       </View>
@@ -38,6 +42,6 @@ const styles = StyleSheet.create({
   title: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 14, paddingHorizontal: 16, paddingVertical: 8 },
   action: { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 52, paddingHorizontal: 16, borderRadius: 12 },
   pressed: { backgroundColor: colors.pressed },
-  label: { color: colors.text, fontFamily: fonts.text, fontSize: 16 },
+  label: { flex: 1, color: colors.text, fontFamily: fonts.text, fontSize: 16 },
   danger: { color: colors.dangerText },
 });

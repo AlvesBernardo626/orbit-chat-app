@@ -8,6 +8,7 @@ import { Avatar } from '../components/Avatar';
 import { Button } from '../components/Button';
 import { Composer } from '../components/Composer';
 import { ConnectionBar } from '../components/ConnectionBar';
+import { Icon } from '../components/Icon';
 import { IconButton } from '../components/IconButton';
 import { MessageRow } from '../components/MessageRow';
 import { notify } from '../components/Notice';
@@ -67,10 +68,36 @@ export function ChatScreen({ navigation, route }) {
             <Text numberOfLines={1} style={styles.about}>{aboutLine(entity, isGroup)}</Text>
           </View>
         </Pressable>
+        <CallEntry entity={entity} isGroup={isGroup} navigation={navigation} />
       </View>
       <ConnectionBar />
       <Conversation key={key} conversationKey={key} people={people} isGroup={isGroup} myId={known.me.id} navigation={navigation} />
     </SafeAreaView>
+  );
+}
+
+/** Calls, joins who is already talking, or goes back to the call. */
+function CallEntry({ entity, isGroup, navigation }) {
+  const { calls } = useApp();
+  const call = useStore(calls);
+  const here = call.phase !== 'idle' && call.entity.id === entity.id;
+  const talking = (isGroup && !here && entity.activeCallMemberIds?.length) || 0;
+
+  async function enter() {
+    if (await (isGroup ? calls.callGroup(entity) : calls.callFriend(entity))) navigation.navigate('Chamada');
+  }
+  if (!talking) return <IconButton icon="phone" label={here ? 'Voltar para a chamada' : 'Ligar'} color={here ? colors.ok : colors.text} onPress={enter} />;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Entrar na chamada, ${talking === 1 ? '1 pessoa' : `${talking} pessoas`}`}
+      onPress={enter}
+      style={({ pressed }) => [styles.join, pressed && styles.joinPressed]}
+    >
+      <Icon name="phone" size={18} color="#fff" />
+      <Text style={styles.joinText}>Entrar</Text>
+      <Text style={styles.joinText}>{talking}</Text>
+    </Pressable>
   );
 }
 
@@ -191,6 +218,9 @@ const styles = StyleSheet.create({
   headerText: { flex: 1 },
   name: { color: colors.text, fontFamily: fonts.strong, fontSize: 17 },
   about: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 14 },
+  join: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 16, borderRadius: 24, backgroundColor: colors.orbit },
+  joinPressed: { opacity: 0.7 },
+  joinText: { color: '#fff', fontFamily: fonts.strong, fontSize: 15 },
   middle: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 16 },
   notice: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 16, textAlign: 'center', padding: 16 },
   list: { paddingVertical: 12 },

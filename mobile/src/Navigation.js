@@ -1,10 +1,16 @@
-import { useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { DarkTheme, NavigationContainer } from '@react-navigation/native';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { DarkTheme, NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import NativeOrbitPrefs from '../specs/NativeOrbitPrefs';
+import { CallBar } from './components/CallBar';
 import { Icon } from './components/Icon';
+import { IncomingCall } from './components/IncomingCall';
+import { askNotificationsOnce } from './platform/permissions';
 import { AddFriendScreen } from './screens/AddFriendScreen';
+import { CallScreen } from './screens/CallScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import { ColorScreen } from './screens/ColorScreen';
 import { ConversationsScreen } from './screens/ConversationsScreen';
@@ -61,11 +67,30 @@ function Home() {
 }
 
 export function Navigation() {
+  const container = useNavigationContainerRef();
+  const [onCallScreen, setOnCallScreen] = useState(false);
+  const look = useCallback(() => setOnCallScreen(container.getCurrentRoute()?.name === 'Chamada'), [container]);
+  const openCall = () => container.navigate('Chamada');
+  useEffect(() => { askNotificationsOnce(NativeOrbitPrefs).catch(() => {}); }, []);
   return (
-    <NavigationContainer theme={theme}>
+    <View style={styles.fill}>
+      {!onCallScreen && <CallBar onPress={openCall} />}
+      {/* Measures again, so screens leave no room for a status bar that is above the call bar. */}
+      <SafeAreaProvider style={styles.fill}>
+        <Screens container={container} onChange={look} />
+      </SafeAreaProvider>
+      <IncomingCall onAnswered={openCall} />
+    </View>
+  );
+}
+
+function Screens({ container, onChange }) {
+  return (
+    <NavigationContainer ref={container} theme={theme} onReady={onChange} onStateChange={onChange}>
       <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }}>
         <Stack.Screen name="Inicio" component={Home} />
         <Stack.Screen name="Chat" component={ChatScreen} />
+        <Stack.Screen name="Chamada" component={CallScreen} />
         <Stack.Screen name="AdicionarAmigo" component={AddFriendScreen} />
         <Stack.Screen name="Pessoa" component={PersonScreen} />
         <Stack.Screen name="NovoGrupo" component={NewGroupScreen} />
@@ -79,3 +104,5 @@ export function Navigation() {
     </NavigationContainer>
   );
 }
+
+const styles = StyleSheet.create({ fill: { flex: 1 } });
