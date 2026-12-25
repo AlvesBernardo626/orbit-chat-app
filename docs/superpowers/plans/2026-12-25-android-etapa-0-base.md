@@ -279,3 +279,30 @@ test('refusing the screen capture is reported like on the desktop', ...)
 - [ ] O dono abriu o app no celular dele e viu o diagnóstico funcionando.
 - [ ] Os números da Tarefa 6 estão anotados aqui.
 - [ ] Escrever o plano da etapa 1 (conta e conversas).
+
+## Resultado no aparelho (25/12/2026)
+
+Samsung Galaxy A54 (SM-A546E), Android 16, instalado e medido por Wi-Fi.
+
+- Abre em 1 segundo e conecta ao servidor hospedado.
+- Recusar o microfone ou a tela mostra a mensagem e o app continua aberto.
+- 65 leituras seguidas com o app na frente: áudio de 2,8 a 3,6 KB/s, sem parar;
+  vídeo de 13 a 268 KB/s, conforme o movimento; 720x1552.
+- Com o app em segundo plano por cerca de 15 segundos, a tela continuou sendo
+  transmitida: 5 MB com páginas passando na tela inicial.
+
+**Decisão: a biblioteca serve.** Quatro pontos para as próximas etapas:
+
+1. **Microfone em segundo plano (etapa 2).** O Android silencia o microfone assim
+   que o app sai da frente. A chamada precisa do serviço com o tipo `microphone`,
+   além do de captura de tela.
+2. **Temporizadores em segundo plano (etapa 2).** O React Native pausa
+   `setTimeout` e `setInterval` com o app fora da frente. Disso dependem o toque,
+   `peerWatch.js` e a renovação dos servidores ICE. A chamada precisa rodar numa
+   tarefa que os mantenha ligados (Headless JS com serviço).
+3. **Quadros por segundo (etapa 3).** A captura chega a 120 por segundo e ignora
+   o limite pedido. O corte tem de ser feito no envio, com `maxFramerate`.
+4. **Aviso de transmissão (etapa 2).** O app ainda não pede permissão de
+   notificações (Android 13 ou mais novo). Conferir então se o aviso aparece.
+
+Falta conferir no aparelho: o texto "Sem internet" em modo avião e a volta.
