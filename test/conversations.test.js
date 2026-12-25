@@ -117,6 +117,7 @@ test('someone added to a group starts with nothing unread', async () => {
   const { user: caioUser } = await register(caio, `caio${round}`);
   await befriend(ana, caio, caioUser);
   const { group } = await call(ana, 'group:create', { name: 'g', memberIds: [biaId] });
+  await pause(5);
   for (const text of ['1', '2', '3']) await sayIn(bia, group.id, text);
   await pause(5);
   await call(ana, 'group:add-members', { groupId: group.id, memberIds: [caioUser.id] });
