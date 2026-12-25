@@ -305,4 +305,5 @@ Samsung Galaxy A54 (SM-A546E), Android 16, instalado e medido por Wi-Fi.
 4. **Aviso de transmissão (etapa 2).** O app ainda não pede permissão de
    notificações (Android 13 ou mais novo). Conferir então se o aviso aparece.
 
-Falta conferir no aparelho: o texto "Sem internet" em modo avião e a volta.
+Em modo avião aparece "Sem internet. Tentando de novo..." e, ao voltar a
+conexão, o app avança sozinho (conferido pelo dono).
