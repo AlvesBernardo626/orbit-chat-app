@@ -208,28 +208,36 @@ class GroupCallManager {
 
   async toggleScreenShare() {
     if (this.state !== 'connected') return;
+    const { groupId } = this;
+    const call = this._callNumber;
     if (this.sharingLocal) {
       this._stopScreenShareLocal();
       this._notify();
-      this.platform.emit('screenshare:group-state', { groupId: this.groupId, sharing: false }).catch(() => {});
-      for (const entry of this.peers.values()) await entry.negotiation.offer().catch(() => {});
+      this.platform.emit('screenshare:group-state', { groupId, sharing: false }).catch(() => {});
+      await this._renegotiate();
       return;
     }
-    const call = this._callNumber;
     if (this._choosingScreenIn === call) return;
     this._choosingScreenIn = call;
+    let stream;
     try {
-      const { groupId } = this;
-      const stream = await this.platform.captureScreen();
-      const track = stream.getVideoTracks()[0];
-      if (!track) return;
-      if (this.state !== 'connected' || this.groupId !== groupId) { // left while choosing a screen
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      const audioTrack = stream.getAudioTracks()[0];
-      this.localScreenStream = stream;
-      this.sharingLocal = true;
+      stream = await this.platform.captureScreen();
+    } catch (err) {
+      if (err.name !== 'NotAllowedError') this.platform.toast(this.platform.shareFailed, 'err');
+      return;
+    } finally {
+      if (this._choosingScreenIn === call) this._choosingScreenIn = null;
+    }
+    const track = stream.getVideoTracks()[0];
+    if (!track) return;
+    if (this.state !== 'connected' || this.groupId !== groupId) { // left while choosing a screen
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    const audioTrack = stream.getAudioTracks()[0];
+    this.localScreenStream = stream;
+    this.sharingLocal = true;
+    try {
       this.peers.forEach((entry, peerId) => {
         entry.screenSender = entry.pc.addTrack(track, stream);
         if (audioTrack) entry.screenAudioSender = entry.pc.addTrack(audioTrack, stream);
@@ -239,17 +247,23 @@ class GroupCallManager {
         this.toggleScreenShare();
         this.platform.onShareEnded?.();
       };
+      this._notify(); // before anything that waits: the screen is being captured
       await this._tuneShares();
       if (this.localScreenStream !== stream) return; // already over
-      for (const entry of this.peers.values()) await entry.negotiation.offer().catch(() => {});
+      await this._renegotiate();
       if (this.localScreenStream !== stream) return;
-      this.platform.emit('screenshare:group-state', { groupId: this.groupId, sharing: true }).catch(() => {});
-      this._notify();
-    } catch (err) {
-      if (err.name !== 'NotAllowedError') this.platform.toast(this.platform.shareFailed, 'err');
-    } finally {
-      if (this._choosingScreenIn === call) this._choosingScreenIn = null;
+      this.platform.emit('screenshare:group-state', { groupId, sharing: true }).catch(() => {});
+    } catch {
+      if (this.localScreenStream !== stream) return;
+      this.toggleScreenShare(); // never captured without being seen
+      this.platform.toast(this.platform.shareFailed, 'err');
     }
+  }
+
+  /** Offers what is sent now to everyone at once: one lost answer must not
+   * keep the rest waiting. */
+  _renegotiate() {
+    return Promise.all([...this.peers.values()].map((entry) => entry.negotiation.offer().catch(() => {})));
   }
 
   _stopScreenShareLocal() {
@@ -376,9 +390,14 @@ class GroupCallManager {
     if (groupId !== this.groupId) return;
     const entry = this.peers.get(userId);
     if (!entry) return;
-    entry.remoteSharing = !!sharing;
-    if (!sharing) entry.remoteScreenStream = null;
-    this._notify();
+    const apply = () => {
+      entry.remoteSharing = !!sharing;
+      if (!sharing) entry.remoteScreenStream = null;
+      this._notify();
+    };
+    apply();
+    // The offer that started the share may still be on its way in.
+    if (!sharing) entry.negotiation.afterwards(apply);
   }
 
   _onRemoteMicState({ groupId, userId, muted }) {
@@ -464,7 +483,7 @@ class GroupCallManager {
   }
 
   async _addLocalTracks(entry) {
-    if (!this.localStream) return;
+    if (!this.localStream || entry.micSender) return; // their offer may come while joining
     this.localStream.getAudioTracks().forEach((track) => { entry.micSender = entry.pc.addTrack(track, this.localStream); });
     if (this.sharingLocal && this.localScreenStream) {
       entry.screenSender = entry.pc.addTrack(this.localScreenStream.getVideoTracks()[0], this.localScreenStream);

@@ -250,3 +250,46 @@ test('whoever joins during a share sees and hears it', async () => {
   assert.ok(caio.call.peers.get('ana').remoteSharing);
   assert.deepEqual(heard(caio), ['ana', 'bia']);
 });
+
+test('a group share shows at once, reaches everyone and can start again, without answers from the server', async () => {
+  const { ana, bia, caio } = await connected();
+  ana.answered = (event) => (event === 'call:group-offer' ? new Promise(() => {}) : null);
+  let shown = null;
+  ana.call.onUpdate(() => { shown = ana.call.sharingLocal; });
+  const seen = () => [bia, caio].map((person) => person.call.peers.get('ana').remoteSharing);
+  for (const on of [true, false, true]) {
+    ana.call.toggleScreenShare();
+    await settle();
+    assert.equal(shown, on);
+    assert.deepEqual(seen(), [on, on]);
+  }
+});
+
+test('a group share that fails is over', async () => {
+  const { ana, bia } = await connected();
+  const screen = new FakeStream([new FakeTrack('video')]);
+  ana.nextScreen = async () => screen;
+  ana.connections[1].addTrack = () => { throw new Error('InvalidStateError'); };
+  await ana.call.toggleScreenShare();
+  await settle();
+  assert.deepEqual([ana.call.sharingLocal, screen.getVideoTracks()[0].stopped, ana.toasts.length], [false, true, 1]);
+  assert.equal(bia.call.peers.get('ana').remoteSharing, false);
+});
+
+test('an offer that arrives while still joining does not end the call', async () => {
+  const { ana, bia, caio } = await connected();
+  caio.call.leaveCall();
+  await settle();
+  caio.answered = async (event) => {
+    if (event !== 'call:group-join') return;
+    await ana.call.toggleScreenShare(); // reaches whoever is joining before their own offer
+    await settle();
+  };
+  caio.call.joinActiveCall({ id: 'turma' });
+  await settle();
+  await settle();
+  assert.equal(caio.call.state, 'connected');
+  assert.deepEqual(heard(caio), ['ana', 'bia']);
+  assert.ok(caio.call.peers.get('ana').remoteSharing);
+  assert.ok(bia.call.peers.has('caio'));
+});

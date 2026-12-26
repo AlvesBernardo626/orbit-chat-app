@@ -37,6 +37,7 @@ class FakePeerConnection extends EventTarget {
   }
 
   addTrack(track) {
+    if (this.senders.some((s) => s.track === track)) throw new Error('InvalidAccessError');
     const sender = { track, getParameters: () => ({ encodings: [{}] }), setParameters: async () => {} };
     this.senders.push(sender);
     return sender;
@@ -95,7 +96,8 @@ const RENAMED = { 'call:cancel': 'call:cancelled', 'call:accept': 'call:accepted
 
 /** Everyone named gets a `platform` for the call managers, all joined to the
  * same pretend server. Records what each side played, showed and sent;
- * `refusals[event]` is the error the server answers with. */
+ * `refusals[event]` is the error the server answers with, and `answered(event)`
+ * can hold its answer back. */
 function createPlatforms(...names) {
   const people = new Map();
   const inCall = new Set();
@@ -140,13 +142,17 @@ function createPlatforms(...names) {
 
   for (const id of names) {
     const person = {
-      handlers: new Map(), sent: [], voices: [], toasts: [], connections: [], refusals: {},
+      handlers: new Map(), sent: [], voices: [], toasts: [], connections: [], refusals: {}, answered: async () => {},
       nextMicrophone: async () => new FakeStream([new FakeTrack('audio')]),
       nextScreen: async () => new FakeStream([new FakeTrack('video'), new FakeTrack('audio')]),
       deliver: (event, payload) => deliver(id, event, payload),
     };
     person.platform = {
-      emit: (event, payload = {}) => request(id, event, payload),
+      emit: async (event, payload = {}) => {
+        const answer = await request(id, event, payload);
+        await person.answered(event);
+        return answer;
+      },
       on: (event, handler) => {
         if (!person.handlers.has(event)) person.handlers.set(event, []);
         person.handlers.get(event).push(handler);

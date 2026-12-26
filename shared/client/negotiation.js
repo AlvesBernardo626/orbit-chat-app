@@ -40,6 +40,8 @@ function createNegotiation(pc, { insists, toDescription, sendOffer, sendAnswer }
 
   return {
     offer,
+    /** Runs a step once what came before it was dealt with. */
+    afterwards: (step) => inTurn(async () => step()),
 
     receiveOffer: (sdp) => inTurn(async () => {
       const crossed = offeredAt > 0;

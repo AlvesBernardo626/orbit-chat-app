@@ -178,6 +178,7 @@ class CallManager {
 
   async toggleScreenShare() {
     if (this.state !== 'connected') return;
+    const { pc } = this;
     if (this.sharingLocal) {
       this._stopScreenShareLocal();
       this._notify();
@@ -188,17 +189,24 @@ class CallManager {
     const call = this._callNumber;
     if (this._choosingScreenIn === call) return;
     this._choosingScreenIn = call;
+    let stream;
     try {
-      const { pc } = this;
-      const stream = await this.platform.captureScreen();
-      const track = stream.getVideoTracks()[0];
-      if (!track) return;
-      if (!pc || this.pc !== pc) { // the call ended while choosing a screen
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      this.localScreenStream = stream;
-      this.sharingLocal = true;
+      stream = await this.platform.captureScreen();
+    } catch (err) {
+      if (err.name !== 'NotAllowedError') this.platform.toast(this.platform.shareFailed, 'err');
+      return;
+    } finally {
+      if (this._choosingScreenIn === call) this._choosingScreenIn = null;
+    }
+    const track = stream.getVideoTracks()[0];
+    if (!track) return;
+    if (!pc || this.pc !== pc) { // the call ended while choosing a screen
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    this.localScreenStream = stream;
+    this.sharingLocal = true;
+    try {
       this._screenSender = this.pc.addTrack(track, stream);
       const audioTrack = stream.getAudioTracks()[0];
       if (audioTrack) this._screenAudioSender = this.pc.addTrack(audioTrack, stream);
@@ -207,15 +215,16 @@ class CallManager {
         this.toggleScreenShare();
         this.platform.onShareEnded?.();
       };
+      this._notify(); // before anything that waits: the screen is being captured
       await this.platform.tuneShare(this._screenSender, this._screenAudioSender, 1);
       if (this.localScreenStream !== stream) return; // already over
       await this._renegotiate();
+      if (this.localScreenStream !== stream) return;
       this.platform.emit('screenshare:state', { to: this.peer.id, sharing: true }).catch(() => {});
-      this._notify();
-    } catch (err) {
-      if (err.name !== 'NotAllowedError') this.platform.toast(this.platform.shareFailed, 'err');
-    } finally {
-      if (this._choosingScreenIn === call) this._choosingScreenIn = null;
+    } catch {
+      if (this.localScreenStream !== stream) return;
+      this.toggleScreenShare(); // never captured without being seen
+      this.platform.toast(this.platform.shareFailed, 'err');
     }
   }
 
@@ -340,9 +349,16 @@ class CallManager {
 
   _onRemoteScreenState({ from, sharing }) {
     if (!this.peer || this.peer.id !== from) return;
-    this.remoteSharing = !!sharing;
-    if (!sharing) this.remoteScreenStream = null;
-    this._notify();
+    const { pc } = this;
+    const apply = () => {
+      if (this.pc !== pc) return;
+      this.remoteSharing = !!sharing;
+      if (!sharing) this.remoteScreenStream = null;
+      this._notify();
+    };
+    apply();
+    // The offer that started the share may still be on its way in.
+    if (!sharing && this._negotiation) this._negotiation.afterwards(apply);
   }
 
   _onRemoteMicState({ from, muted }) {

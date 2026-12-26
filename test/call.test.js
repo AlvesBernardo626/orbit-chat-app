@@ -362,3 +362,77 @@ test('asking twice while the screen is being chosen captures once', async () => 
   await settle();
   assert.deepEqual([asked.length, ana.call.sharingLocal], [1, true]);
 });
+
+/** The server takes this long to answer the offers of someone. */
+function slowOffers(person, event = 'call:offer') {
+  let answer;
+  const answered = new Promise((resolve) => { answer = resolve; });
+  person.answered = (asked) => (asked === event ? answered : null);
+  return answer;
+}
+
+test('sharing shows at once, and can be stopped, while the server does not answer', async () => {
+  const { ana, bia } = await connected();
+  const answer = slowOffers(ana);
+  const shown = [];
+  ana.call.onUpdate(() => shown.push(ana.call.sharingLocal));
+  ana.call.toggleScreenShare();
+  await settle();
+  assert.equal(shown.at(-1), true);
+  ana.call.toggleScreenShare();
+  answer();
+  await settle();
+  assert.deepEqual([shown.at(-1), bia.call.remoteSharing, bia.call.remoteScreenStream], [false, false, null]);
+});
+
+test('a share the server refuses is over for everyone', async () => {
+  const { ana, bia } = await connected();
+  const screen = new FakeStream([new FakeTrack('video')]);
+  ana.nextScreen = async () => screen;
+  ana.refusals['call:offer'] = 'nope';
+  await ana.call.toggleScreenShare();
+  await settle();
+  assert.deepEqual([ana.call.sharingLocal, screen.getVideoTracks()[0].stopped, bia.call.remoteSharing], [false, true, false]);
+  assert.equal(ana.connections[0].senders.length, 1);
+  assert.equal(ana.toasts.length, 1);
+});
+
+test('after an answer that never comes, the screen can be shared again', async () => {
+  const { ana, bia } = await connected();
+  slowOffers(ana); // the connection to the server fell, and its answer was lost
+  ana.call.toggleScreenShare();
+  await settle();
+  ana.call.toggleScreenShare();
+  await settle();
+  ana.answered = async () => {};
+  await ana.call.toggleScreenShare();
+  await settle();
+  assert.deepEqual([ana.call.sharingLocal, bia.call.remoteSharing], [true, true]);
+});
+
+test('hanging up while a share starts says nothing about the share', async () => {
+  const { ana } = await connected();
+  const answer = slowOffers(ana);
+  ana.call.toggleScreenShare();
+  await settle();
+  ana.call.endCall();
+  answer();
+  await settle();
+  assert.deepEqual(ana.toasts, []);
+});
+
+test('a share stopped before the other side got to it leaves nothing there', async () => {
+  const { ana, bia } = await connected();
+  const [pc] = bia.connections;
+  const take = pc.setRemoteDescription.bind(pc);
+  let ready;
+  const slow = new Promise((resolve) => { ready = resolve; });
+  pc.setRemoteDescription = async (description) => { await slow; return take(description); };
+  ana.call.toggleScreenShare();
+  await settle();
+  ana.call.toggleScreenShare();
+  await settle();
+  ready();
+  await settle();
+  assert.deepEqual([bia.call.remoteSharing, bia.call.remoteScreenStream], [false, null]);
+});
