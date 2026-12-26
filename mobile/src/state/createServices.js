@@ -7,8 +7,9 @@ import { createCallStore } from './callStore';
 import { createComposerStore } from './composerStore';
 import { createSession } from './session';
 
-/** callPlatform, native, prefs, askMicrophone: this phone's part of a call. */
-export function createServices({ api, store, uploadFile, callPlatform, native, prefs, askMicrophone, notify }) {
+/** callPlatform, native, prefs, askMicrophone, share, shareChoice: this phone's
+ * part of a call. */
+export function createServices({ api, store, uploadFile, callPlatform, native, prefs, askMicrophone, share, shareChoice, notify }) {
   const session = createSession({ ...api, store });
   const account = createAccountStore(api);
   const chat = createChatStore({ emit: api.emit, on: api.on, getMyId: () => account.get().me?.id });
@@ -20,8 +21,10 @@ export function createServices({ api, store, uploadFile, callPlatform, native, p
   const iceServers = createIceServers(api.emit);
   const everyCall = createCalls({
     ...callPlatform, emit: api.emit, on: api.on, socket: api.socket, toast: notify, getIceServers: iceServers.get,
+    onShareEnded: () => calls.shareEnded(),
+    onScreenSound: (userId, track) => calls.screenSound(userId, track),
   });
-  const calls = createCallStore({ calls: everyCall, native, prefs, account, askMicrophone, notify });
+  const calls = createCallStore({ calls: everyCall, native, prefs, account, askMicrophone, share, shareChoice, notify });
 
   session.onSignedIn((response) => {
     account.apply(response);

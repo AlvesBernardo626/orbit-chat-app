@@ -3,7 +3,7 @@ import { createCallStore } from '../src/state/callStore';
 import { createServices } from '../src/state/createServices';
 import { createFakeApi } from './helpers/fakeApi';
 import { createFakeNative, createFakePrefs } from './helpers/fakeCalls';
-import { createPlatforms, settle } from '../../test/helpers/fakeRtc';
+import { createPlatforms, FakeStream, FakeTrack, settle } from '../../test/helpers/fakeRtc';
 
 const [ANA, BIA, CAIO] = ['ana', 'bia', 'caio'].map((id) => ({ id, username: id }));
 const GROUP = { id: 'g1', name: 'turma', members: [ANA, BIA, CAIO], activeCallMemberIds: [] };
@@ -25,14 +25,17 @@ function setup({ prefs = createFakePrefs(), groups = [GROUP], microphone = true 
   const calls = createCalls(phone.platform);
   const notices = [];
   const askMicrophone = jest.fn(async () => microphone);
+  const share = { quality: null };
+  const shareChoice = { initial: jest.fn(), save: jest.fn() };
   const store = createCallStore({
-    calls, native, prefs, askMicrophone, notify: (text) => notices.push(text),
+    calls, native, prefs, askMicrophone, share, shareChoice, notify: (text) => notices.push(text),
     account: { get: () => known, person: (id) => [ANA, BIA, CAIO].find((p) => p.id === id) || null },
   });
+  Object.assign(phone.platform, { onShareEnded: store.shareEnded, onScreenSound: store.screenSound });
   const [bia, caio] = [createCalls(biaSide.platform), createCalls(caioSide.platform)];
   open.push(calls, bia, caio);
   return {
-    phone, native, calls, notices, askMicrophone, store, prefs, known, bia, caio, biaSide,
+    phone, native, calls, notices, askMicrophone, store, prefs, known, bia, caio, biaSide, caioSide, share, shareChoice,
     did: (name) => native.log.filter(([what]) => what === name),
   };
 }
@@ -60,7 +63,7 @@ test('calling asks for the microphone first; refusing starts nothing and says wh
 test('the service starts before the microphone opens and stops with the call', async () => {
   const { store, native } = await talkingWithBia();
   expect(native.log).toEqual([['start', 'bia'], ['microphone']]);
-  expect(native.update).toHaveBeenLastCalledWith('bia', false, store.get().connectedAt);
+  expect(native.update).toHaveBeenLastCalledWith('bia', false, store.get().connectedAt, false);
   store.hangUp();
   expect(native.log.at(-1)).toEqual(['stop']);
   expect(store.get()).toMatchObject({ kind: null, phase: 'idle', people: [], routes: [] });
@@ -161,7 +164,7 @@ test('the notification buttons mute and hang up, also in the background', async 
   const { store, native, bia } = await talkingWithBia();
   native.tell('onAction', 'mute');
   expect(store.get().micMuted).toBe(true);
-  expect(native.update).toHaveBeenLastCalledWith('bia', true, expect.any(Number));
+  expect(native.update).toHaveBeenLastCalledWith('bia', true, expect.any(Number), false);
   await settle();
   expect(bia.direct.remoteMicMuted).toBe(true);
   native.tell('onAction', 'hangUp');
@@ -269,6 +272,166 @@ test('shows who is muted, sharing and in the call', async () => {
   expect(listener).toHaveBeenCalled();
   expect(store.get()).not.toBe(before);
   expect(store.get()).toMatchObject({ deafened: true, micMuted: true });
+});
+
+/** The phone's screen, and what happens to it. */
+function screen() {
+  const track = new FakeTrack('video');
+  return { track, stream: new FakeStream([track]) };
+}
+
+test('sharing captures with the chosen quality and shows in the notification', async () => {
+  const { store, native, phone, share, shareChoice, bia } = await talkingWithBia();
+  const mine = screen();
+  phone.nextScreen = async () => { expect(share.quality).toBe('sharp'); return mine.stream; };
+  await store.shareScreen('sharp');
+  await settle();
+  expect(shareChoice.save).toHaveBeenCalledWith('sharp');
+  expect(store.get()).toMatchObject({ sharing: true, shareCut: false, screens: [] });
+  expect(native.update).toHaveBeenLastCalledWith('bia', false, expect.any(Number), true);
+  expect(bia.direct.remoteSharing).toBe(true);
+  await store.shareScreen('light'); // already sharing: does not stop it
+  expect(store.get().sharing).toBe(true);
+});
+
+test('the notification stops the share, and nothing is reported as cut', async () => {
+  const { store, native, phone, bia } = await talkingWithBia();
+  const mine = screen();
+  phone.nextScreen = async () => mine.stream;
+  await store.shareScreen('smooth');
+  native.tell('onAction', 'stopSharing');
+  await settle();
+  expect(mine.track.stopped).toBe(true);
+  expect(store.get()).toMatchObject({ phase: 'connected', sharing: false, shareCut: false });
+  expect(native.update).toHaveBeenLastCalledWith('bia', false, expect.any(Number), false);
+  expect(bia.direct.remoteSharing).toBe(false);
+  native.tell('onAction', 'stopSharing'); // a late tap does not start it
+  await settle();
+  expect(store.get().sharing).toBe(false);
+});
+
+test('a share Android ends is told until dismissed, and the call goes on', async () => {
+  const { store, phone } = await talkingWithBia();
+  const cut = async () => {
+    const mine = screen();
+    phone.nextScreen = async () => mine.stream;
+    await store.shareScreen('smooth');
+    mine.track.onended();
+    await settle();
+    expect(store.get()).toMatchObject({ phase: 'connected', sharing: false, shareCut: true });
+  };
+  await cut();
+  store.dismissShareCut();
+  expect(store.get().shareCut).toBe(false);
+  await cut();
+  phone.nextScreen = async () => screen().stream;
+  await store.shareScreen('smooth');
+  expect(store.get().shareCut).toBe(false);
+  store.stopSharing();
+  await cut();
+  store.hangUp();
+  expect(store.get().shareCut).toBe(false);
+  await store.callFriend(BIA);
+  expect(store.get().shareCut).toBe(false);
+});
+
+test('hanging up while Android asks about the screen leaves nothing captured', async () => {
+  const { store, native, phone } = await talkingWithBia();
+  const mine = screen();
+  let allow;
+  phone.nextScreen = () => new Promise((resolve) => { allow = () => resolve(mine.stream); });
+  const sharing = store.shareScreen('smooth');
+  store.hangUp();
+  allow();
+  await sharing;
+  expect(mine.track.stopped).toBe(true);
+  expect(store.get()).toMatchObject({ phase: 'idle', sharing: false });
+  expect(native.update.mock.calls.some(([, , , shown]) => shown)).toBe(false);
+});
+
+test('not allowing the capture is not an error', async () => {
+  const { store, phone } = await talkingWithBia();
+  phone.nextScreen = async () => { throw Object.assign(new Error('x'), { name: 'NotAllowedError' }); };
+  await store.shareScreen('smooth');
+  expect(store.get()).toMatchObject({ phase: 'connected', sharing: false, shareCut: false });
+  expect(phone.toasts).toEqual([]);
+});
+
+test('a capture that fails says so without speaking of a computer', async () => {
+  const { store, phone } = await talkingWithBia();
+  phone.platform.shareFailed = 'Não foi possível transmitir a tela. Tente de novo.';
+  phone.nextScreen = async () => { throw Object.assign(new Error('x'), { name: 'AbortError' }); };
+  await store.shareScreen('smooth');
+  expect(phone.toasts).toEqual(['Não foi possível transmitir a tela. Tente de novo.']);
+});
+
+test('nothing is shared before the call connects', async () => {
+  const { store, phone } = setup();
+  phone.nextScreen = jest.fn();
+  await store.shareScreen('smooth');
+  await store.callFriend(BIA);
+  await store.shareScreen('smooth');
+  expect(phone.nextScreen).not.toHaveBeenCalled();
+});
+
+async function groupOfThree(options) {
+  const all = setup(options);
+  await all.store.callGroup(GROUP);
+  await settle();
+  await all.bia.group.acceptIncoming();
+  await settle();
+  await all.caio.group.acceptIncoming();
+  await settle();
+  return all;
+}
+
+test('the screens of others come in the order they started', async () => {
+  const { store, bia, caio } = await groupOfThree();
+  await caio.group.toggleScreenShare();
+  await settle();
+  await bia.group.toggleScreenShare();
+  await settle();
+  const ids = () => store.get().screens.map((s) => s.id);
+  expect(ids()).toEqual(['caio', 'bia']);
+  expect(store.get().screens[0]).toEqual({ id: 'caio', user: CAIO, url: expect.any(String) });
+  await caio.group.toggleScreenShare();
+  await settle();
+  expect(ids()).toEqual(['bia']);
+  await caio.group.toggleScreenShare();
+  await settle();
+  expect(ids()).toEqual(['bia', 'caio']);
+  bia.group.leaveCall();
+  await settle();
+  expect(ids()).toEqual(['caio']);
+});
+
+test('coming back after losing the server keeps this screen shared', async () => {
+  const { store, phone, calls, bia } = await groupOfThree();
+  const mine = screen();
+  phone.nextScreen = async () => mine.stream;
+  await store.shareScreen('smooth');
+  await settle();
+  calls.restored();
+  await settle();
+  expect(store.get()).toMatchObject({ sharing: true, shareCut: false });
+  expect(mine.track.stopped).toBe(false);
+  expect(bia.group.peers.get('ana').remoteScreenStream.getVideoTracks()).toHaveLength(1);
+});
+
+test('the sound of a screen has its own volume, remembered apart from the voice', async () => {
+  const prefs = createFakePrefs();
+  const { store, bia, phone, calls } = await talkingWithBia({ prefs });
+  const { ontrack } = phone.connections[0];
+  phone.connections[0].ontrack = (event) => ontrack({ ...event, track: Object.assign(event.track, { _setVolume: jest.fn() }) });
+  store.setVolume('bia', 0.5);
+  store.setScreenVolume('bia', 0.3);
+  await bia.direct.toggleScreenShare();
+  await settle();
+  const [sound] = calls.direct.remoteScreenStream.getAudioTracks();
+  expect(sound._setVolume).toHaveBeenLastCalledWith(0.3);
+  store.setScreenVolume('bia', 1.2);
+  expect(sound._setVolume).toHaveBeenLastCalledWith(1.2);
+  expect([store.volumeOf('bia'), store.screenVolumeOf('bia'), store.screenVolumeOf('caio')]).toEqual([0.5, 1.2, 1]);
 });
 
 test('signing out or losing the session hangs up before leaving', async () => {

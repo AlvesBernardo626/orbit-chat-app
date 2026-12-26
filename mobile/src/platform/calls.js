@@ -11,6 +11,7 @@ export function createCallPlatform(prefs, share) {
     rtc: { MediaStream, RTCPeerConnection, RTCSessionDescription },
     getMicrophone,
     captureScreen: () => captureScreen(share.quality),
+    shareFailed: 'Não foi possível transmitir a tela. Tente de novo.',
     tuneShare: (video, audio, viewers) => tuneShareSenders(MOBILE_PRESETS, share.quality, video, audio, viewers),
     /** Android plays what arrives by itself; this only controls how loud. */
     playVoice(userId, stream, { muted }) {

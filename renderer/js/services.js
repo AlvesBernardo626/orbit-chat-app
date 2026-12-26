@@ -13,6 +13,7 @@ const platform = {
   getIceServers: iceServers.get,
   rtc: { RTCPeerConnection, RTCSessionDescription, MediaStream },
   getMicrophone, captureScreen, tuneShare, playVoice, trackSpeaking,
+  shareFailed: 'Não foi possível compartilhar a tela. Tente sem o som do computador.',
   onShareEnded: () => toast('A transmissão da sua tela foi encerrada'),
 };
 const calls = createCalls(platform);

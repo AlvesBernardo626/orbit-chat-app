@@ -14,6 +14,7 @@ export function createFakeNative(log = []) {
     setRoute: did('setRoute'),
     ring: did('ring'),
     stopRinging: did('stopRinging'),
+    keepScreenOn: did('keepScreenOn'),
     onRoutes: listen('onRoutes'),
     onAction: listen('onAction'),
     onHold: listen('onHold'),

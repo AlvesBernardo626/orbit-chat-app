@@ -17,13 +17,18 @@ import androidx.core.content.ContextCompat
 /** Without it Android silences the microphone as soon as the app leaves the
  * screen. Its notification is also how the person knows it is still on. */
 class OrbitCallService : Service() {
-  data class Shown(val title: String, val muted: Boolean = false, val connectedAt: Long = 0)
+  data class Shown(
+    val title: String,
+    val muted: Boolean = false,
+    val connectedAt: Long = 0,
+    val sharing: Boolean = false,
+  )
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (val action = intent?.action) {
-      MUTE, HANG_UP -> listener?.onAction(action)
+      MUTE, STOP_SHARING, HANG_UP -> listener?.onAction(action)
       SHOW_AGAIN -> if (inFront) notifications(this).notify(ID, build(this)) else stopSelf()
       else -> begin()
     }
@@ -60,6 +65,7 @@ class OrbitCallService : Service() {
     private const val ID = 71
     private const val CHANNEL = "call"
     private const val MUTE = "mute"
+    private const val STOP_SHARING = "stopSharing"
     private const val HANG_UP = "hangUp"
     private const val SHOW_AGAIN = "showAgain"
 
@@ -78,6 +84,17 @@ class OrbitCallService : Service() {
       if (next == shown) return
       shown = next
       if (inFront) notifications(context).notify(ID, build(context))
+    }
+
+    /** The library shows a second notification while the screen is captured,
+     * which Android requires. Made here first, its channel makes no sound. */
+    fun prepareSharing(context: Context) {
+      notifications(context).createNotificationChannel(
+        NotificationChannel(
+          "OngoingConferenceChannel", context.getString(R.string.ongoing_notification_channel_name),
+          NotificationManager.IMPORTANCE_LOW,
+        ).apply { setShowBadge(false) },
+      )
     }
 
     fun stop(context: Context) {
@@ -109,6 +126,8 @@ class OrbitCallService : Service() {
         .setContentText(
           when {
             !talking -> "Chamando..."
+            shown.sharing && shown.muted -> "Transmitindo a tela, microfone silenciado"
+            shown.sharing -> "Transmitindo a tela"
             shown.muted -> "Em chamada, microfone silenciado"
             else -> "Em chamada"
           },
@@ -126,6 +145,7 @@ class OrbitCallService : Service() {
         .apply {
           // Nothing to mute until someone answers.
           if (talking) addAction(0, if (shown.muted) "Ativar microfone" else "Silenciar", tell(MUTE))
+          if (shown.sharing) addAction(0, "Parar", tell(STOP_SHARING))
           addAction(0, "Sair", tell(HANG_UP))
         }
         .build()

@@ -5,16 +5,19 @@ const KEY = 'share:quality';
 
 /** @param netInfo @react-native-community/netinfo */
 export function createShareChoice(prefs, netInfo) {
+  let mobileData = false;
   return {
     /** What to offer first. On mobile data it is the lightest, whatever was
      * chosen before on Wi-Fi. */
     async initial() {
       const { type } = await netInfo.fetch().catch(() => ({}));
-      if (type === 'cellular') return { quality: 'light', mobileData: true };
+      mobileData = type === 'cellular';
       const saved = prefs.get(KEY);
-      return { quality: Object.hasOwn(MOBILE_PRESETS.presets, saved) ? saved : DEFAULT_QUALITY, mobileData: false };
+      const usual = Object.hasOwn(MOBILE_PRESETS.presets, saved) ? saved : DEFAULT_QUALITY;
+      return { quality: mobileData ? 'light' : usual, mobileData };
     },
-    save(quality) { prefs.set(KEY, quality); },
+    /** For the next time, unless it was chosen because of mobile data. */
+    save(quality) { if (!mobileData) prefs.set(KEY, quality); },
   };
 }
 

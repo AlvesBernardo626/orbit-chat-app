@@ -96,7 +96,7 @@ export function DiagnosticsScreen() {
       streams.push(await getOrExplain(getMicrophone, 'Você não permitiu usar o microfone.'));
       if (background) {
         await NativeOrbitCalls.start('Teste');
-        NativeOrbitCalls.update('Teste', false, Date.now());
+        NativeOrbitCalls.update('Teste', false, Date.now(), false);
       } else {
         const screen = await getOrExplain(captureScreen, 'Você não permitiu transmitir a tela.');
         streams.push(screen);

@@ -1,19 +1,21 @@
 // The calls as the screens see them, and everything Android has to do around
 // one: the service that keeps it alive, the ringing, where it is heard.
 import { nextRoute } from '../platform/audioRoutes';
-import { saveVolume, volumeOf } from './volumes';
+import { saveScreenVolume, saveVolume, screenVolumeOf, volumeOf } from './volumes';
 
 const NONE = {
   kind: null, phase: 'idle', entity: null, from: null, people: [], micMuted: false, deafened: false, held: false,
-  connectedAt: null, routes: [], route: '',
+  connectedAt: null, routes: [], route: '', sharing: false, shareCut: false, screens: [],
 };
 
 const nameOf = ({ name, username }) => name || username;
 
 /** @param calls from shared/client/calls.js
  * @param native specs/NativeOrbitCalls.js
- * @param askMicrophone answers whether the person allows it */
-export function createCallStore({ calls, native, prefs, account, askMicrophone, notify }) {
+ * @param askMicrophone answers whether the person allows it
+ * @param share where the capture reads the chosen quality
+ * @param shareChoice from platform/shareChoice.js */
+export function createCallStore({ calls, native, prefs, account, askMicrophone, share, shareChoice, notify }) {
   const { direct, group } = calls;
   let state = NONE;
   let routes = null; // the ways to hear, null until the call has any
@@ -22,6 +24,8 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
   let preparing = false;
   let givenUp = 0; // goes up on hanging up, for a call still being prepared
   let changingCall = false;
+  let shareCut = false; // this screen stopped being shared without the person asking
+  let watchable = []; // ids of who is sharing, first come first
   const listeners = new Set();
 
   function peopleIn(manager) {
@@ -32,6 +36,21 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
     if (manager.state !== 'connected') return others;
     const { me } = account.get();
     return [seen(me.id, me, manager.micMuted, manager.sharingLocal), ...others];
+  }
+
+  const connectionTo = (id) => (direct.peer?.id === id ? direct : group.peers.get(id));
+
+  function screensIn(manager) {
+    const now = new Map();
+    const others = manager === direct ? [direct] : group.participantList();
+    others.forEach((other) => {
+      const user = other.peer || other.user;
+      if (other.remoteSharing && other.remoteScreenStream?.getVideoTracks().length) {
+        now.set(user.id, { id: user.id, user: account.person(user.id) || user, url: other.remoteScreenStream.toURL() });
+      }
+    });
+    watchable = [...new Set([...watchable, ...now.keys()])].filter((id) => now.has(id));
+    return watchable.map((id) => now.get(id));
   }
 
   function read() {
@@ -52,6 +71,9 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
       connectedAt: manager.connectedAt,
       routes: routes || [],
       route,
+      sharing: manager.sharingLocal,
+      shareCut,
+      screens: screensIn(manager),
     };
   }
 
@@ -67,7 +89,11 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
     if (changingCall) return;
     const before = state;
     const over = !calls.active() && !preparing;
-    if (over) stopService();
+    if (over) {
+      stopService();
+      shareCut = false;
+      watchable = [];
+    }
     state = read();
     if (state.phase === 'ringing' && before.phase !== 'ringing') {
       const text = state.from ? `${state.from.username} iniciou uma chamada em grupo` : 'Chamada de voz';
@@ -76,7 +102,7 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
       native.stopRinging();
     }
     if (serviceOn && (state.phase === 'calling' || state.phase === 'connected')) {
-      native.update(nameOf(state.entity), state.micMuted, state.connectedAt || 0);
+      native.update(nameOf(state.entity), state.micMuted, state.connectedAt || 0, state.sharing);
     }
     if (over) calls.hold(false); // the next call starts fresh
     listeners.forEach((listener) => listener());
@@ -100,6 +126,7 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
   native.onAction((action) => {
     if (action === 'mute') toggleMic();
     else if (action === 'hangUp') hangUp();
+    else if (action === 'stopSharing') stopSharing();
   });
 
   /** What has to be ready before the microphone may open. Android can take
@@ -176,6 +203,28 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
     calls.active()?.toggleMic();
   }
 
+  const sharing = () => calls.active()?.sharingLocal;
+
+  /** Android asks the person before anything is captured. */
+  async function shareScreen(quality) {
+    const manager = calls.active();
+    if (manager?.state !== 'connected' || sharing()) return;
+    share.quality = quality;
+    shareChoice.save(quality);
+    dismissShareCut();
+    await manager.toggleScreenShare();
+  }
+
+  function stopSharing() {
+    if (sharing()) calls.active().toggleScreenShare();
+  }
+
+  function dismissShareCut() {
+    if (!shareCut) return;
+    shareCut = false;
+    changed();
+  }
+
   return {
     get: () => state,
     subscribe(listener) {
@@ -190,6 +239,24 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
     toggleMic,
     toggleDeafen() { calls.active()?.toggleDeafen(); },
     setRoute,
+    /** Which quality to offer first, and whether mobile data would pay. */
+    shareOptions: () => shareChoice.initial(),
+    shareScreen,
+    stopSharing,
+    dismissShareCut,
+    /** Android ended it: the phone was locked, or the person used its own notice. */
+    shareEnded() {
+      shareCut = true;
+      changed();
+    },
+    /** Android plays it by itself; this only controls how loud. */
+    screenSound(id, track) { track._setVolume(screenVolumeOf(prefs, id)); },
+    screenVolumeOf: (id) => screenVolumeOf(prefs, id),
+    setScreenVolume(id, volume) {
+      saveScreenVolume(prefs, id, volume);
+      connectionTo(id)?.remoteScreenStream?.getAudioTracks().forEach((track) => track._setVolume(volume));
+    },
+    keepScreenOn: (on) => native.keepScreenOn(on),
     volumeOf: (id) => volumeOf(prefs, id),
     setVolume(id, volume) {
       saveVolume(prefs, id, volume);

@@ -13,6 +13,6 @@ jest.mock('./specs/NativeOrbitDownloads', () => ({ __esModule: true, default: { 
 jest.mock('./specs/NativeOrbitPrefs', () => ({ __esModule: true, default: { get: jest.fn(() => null), set: jest.fn() } }));
 jest.mock('./specs/NativeOrbitCalls', () => ({
   __esModule: true,
-  default: Object.fromEntries(['start', 'update', 'stop', 'setRoute', 'ring', 'stopRinging', 'onRoutes', 'onAction', 'onHold']
+  default: Object.fromEntries(['start', 'update', 'stop', 'setRoute', 'ring', 'stopRinging', 'onRoutes', 'onAction', 'onHold', 'keepScreenOn']
     .map((name) => [name, jest.fn(() => ({ remove() {} }))])),
 }));

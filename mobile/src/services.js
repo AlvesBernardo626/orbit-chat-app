@@ -1,4 +1,5 @@
 // The phone app's single connection to the server, and what is built on it.
+import NetInfo from '@react-native-community/netinfo';
 import { io } from 'socket.io-client';
 import { createApi } from '@shared/api';
 import { SERVER_URL } from '@server';
@@ -10,13 +11,17 @@ import { uploadFile } from './platform/files';
 import { askMicrophone } from './platform/permissions';
 import { reconnectSooner } from './platform/reconnect';
 import { secureStore } from './platform/secureStore';
+import { createShareChoice } from './platform/shareChoice';
 import { createServices } from './state/createServices';
 
 // `media: 'url'`: get addresses of photos instead of the photos themselves.
 const api = createApi(io(SERVER_URL, { transports: ['websocket'], auth: { media: 'url' } }));
 reconnectSooner(api.socket);
 
+const share = { quality: null }; // set by callStore just before each capture
+
 export const services = createServices({
   api, store: secureStore, uploadFile, notify, askMicrophone,
-  callPlatform: createCallPlatform(NativeOrbitPrefs), native: NativeOrbitCalls, prefs: NativeOrbitPrefs,
+  share, shareChoice: createShareChoice(NativeOrbitPrefs, NetInfo),
+  callPlatform: createCallPlatform(NativeOrbitPrefs, share), native: NativeOrbitCalls, prefs: NativeOrbitPrefs,
 });

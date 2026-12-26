@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.PowerManager
+import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -51,6 +52,7 @@ class OrbitCalls(private val context: ReactApplicationContext) :
     OrbitCallService.listener = this
     inCall = true
     stayAwake()
+    OrbitCallService.prepareSharing(context)
     try {
       OrbitCallService.start(context, title)
     } catch (e: Exception) {
@@ -70,8 +72,8 @@ class OrbitCalls(private val context: ReactApplicationContext) :
     }
   }
 
-  override fun update(title: String, muted: Boolean, connectedAt: Double) = onMain {
-    if (inCall) OrbitCallService.update(context, OrbitCallService.Shown(title, muted, connectedAt.toLong()))
+  override fun update(title: String, muted: Boolean, connectedAt: Double, sharing: Boolean) = onMain {
+    if (inCall) OrbitCallService.update(context, OrbitCallService.Shown(title, muted, connectedAt.toLong(), sharing))
   }
 
   override fun stop() = onMain { end() }
@@ -118,6 +120,12 @@ class OrbitCalls(private val context: ReactApplicationContext) :
     ringer.stop()
     notifications.cancel(INCOMING_ID)
     stayAwake()
+  }
+
+  override fun keepScreenOn(on: Boolean) = onMain {
+    val window = context.currentActivity?.window
+    if (on) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
 
   private val notifications get() = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

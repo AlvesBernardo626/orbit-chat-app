@@ -9,7 +9,8 @@ class FakeTrack {
 }
 
 class FakeStream {
-  constructor(tracks = []) { this.tracks = [...tracks]; }
+  constructor(tracks = []) { this.id = `s${++nextId}`; this.tracks = [...tracks]; }
+  toURL() { return this.id; }
   addTrack(track) { this.tracks.push(track); }
   getTracks() { return [...this.tracks]; }
   getAudioTracks() { return this.tracks.filter((t) => t.kind === 'audio'); }

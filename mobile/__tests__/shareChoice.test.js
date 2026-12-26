@@ -17,6 +17,14 @@ test('on mobile data the lightest comes first, without forgetting the choice', a
   expect(await createShareChoice(prefs, network('wifi')).initial()).toEqual({ quality: 'sharp', mobileData: false });
 });
 
+test('what is chosen on mobile data is only for then', async () => {
+  const prefs = createFakePrefs();
+  const choice = createShareChoice(prefs, network('cellular'));
+  await choice.initial();
+  choice.save('light');
+  expect(await createShareChoice(prefs, network('wifi')).initial()).toEqual({ quality: 'smooth', mobileData: false });
+});
+
 test('a quality that no longer exists, or an unreadable network, does not get in the way', async () => {
   const unreadable = { fetch: async () => { throw new Error('x'); } };
   expect(await createShareChoice(createFakePrefs({ 'share:quality': 'antiga' }), unreadable).initial()).toEqual({ quality: 'smooth', mobileData: false });

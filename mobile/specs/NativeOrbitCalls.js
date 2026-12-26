@@ -14,16 +14,19 @@ export interface Spec extends TurboModule {
    * call and takes over the sound. Fails if Android does not allow the
    * microphone in the background; the call must not go on then. */
   +start: (title: string) => Promise<void>;
-  /** What the notification shows. connectedAt 0: still calling. */
-  +update: (title: string, muted: boolean, connectedAt: number) => void;
+  /** What the notification shows. connectedAt 0: still calling.
+   * sharing: this phone's screen is being shared. */
+  +update: (title: string, muted: boolean, connectedAt: number, sharing: boolean) => void;
   +stop: () => void;
   +setRoute: (id: string) => void;
   /** Sound and vibration, and a notification if the app is not in front. */
   +ring: (title: string, text: string) => void;
   +stopRinging: () => void;
+  /** Whether the screen stays lit while the app is in front. */
+  +keepScreenOn: (on: boolean) => void;
   /** The ways to hear changed. Comes right after start, too. */
   +onRoutes: EventEmitter<{ routes: Array<Route> }>;
-  /** A button of the notification: 'mute' | 'hangUp'. */
+  /** A button of the notification: 'mute' | 'stopSharing' | 'hangUp'. */
   +onAction: EventEmitter<string>;
   /** A regular phone call started or ended. */
   +onHold: EventEmitter<boolean>;

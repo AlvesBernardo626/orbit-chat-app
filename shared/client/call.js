@@ -213,7 +213,7 @@ class CallManager {
       this.platform.emit('screenshare:state', { to: this.peer.id, sharing: true }).catch(() => {});
       this._notify();
     } catch (err) {
-      if (err.name !== 'NotAllowedError') this.platform.toast('Não foi possível compartilhar a tela. Tente sem o som do computador.', 'err');
+      if (err.name !== 'NotAllowedError') this.platform.toast(this.platform.shareFailed, 'err');
     } finally {
       if (this._choosingScreenIn === call) this._choosingScreenIn = null;
     }
