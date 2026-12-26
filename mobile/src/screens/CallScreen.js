@@ -32,7 +32,9 @@ export function CallScreen({ navigation }) {
   const { me } = useStore(account);
   const time = useCallTime(connectedAt);
   const [louder, setLouder] = useState(null); // whose volume is being changed
-  const watching = useIsFocused() && useAppInFront();
+  const focused = useIsFocused();
+  const appInFront = useAppInFront();
+  const watching = focused && appInFront;
 
   const going = phase === 'calling' || phase === 'connected';
   useEffect(() => { if (!going) navigation.goBack(); }, [going, navigation]);

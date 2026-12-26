@@ -1,4 +1,5 @@
 import { Alert, AppState, PermissionsAndroid, Platform } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { CallBar } from '../src/components/CallBar';
 import { askNotificationsOnce } from '../src/platform/permissions';
 import { CallScreen } from '../src/screens/CallScreen';
@@ -21,7 +22,7 @@ const EARPIECE = { id: '2', kind: 'earpiece', name: 'SM-A546E' };
 const BUDS = { id: '3', kind: 'bluetooth', name: 'Buds da Ana' };
 
 beforeEach(() => { AppState.currentState = 'active'; });
-afterEach(async () => { if (screen) await screen.close(); screen = null; jest.restoreAllMocks(); jest.useRealTimers(); });
+afterEach(async () => { if (screen) await screen.close(); screen = null; jest.restoreAllMocks(); useIsFocused.mockImplementation(() => true); jest.useRealTimers(); });
 
 async function open(Screen, { params, ...options } = {}) {
   app = createFakeApp({ friends: [bia, caio], groups: [group], ...options });
@@ -177,6 +178,21 @@ test('adding people creates the group and moves the call there', async () => {
   await screen.close();
   await prepare(false); // the call ended meanwhile
   expect(app.navigation.replace).toHaveBeenCalledWith('Chat', { key: 'group:g2' });
+});
+
+test('the call screen goes on under the one that chooses people', async () => {
+  jest.useFakeTimers();
+  await openCall();
+  app.calls.isSpeaking.mockReturnValue(true);
+  useIsFocused.mockImplementation(() => false);
+  await screen.act(() => app.callIs({ micMuted: true }));
+  await screen.act(() => jest.advanceTimersByTime(500));
+  expect(screen.has('bia')).toBe(true);
+  expect(app.calls.isSpeaking).not.toHaveBeenCalled(); // nobody would see it
+  useIsFocused.mockImplementation(() => true);
+  await screen.act(() => app.callIs({ micMuted: false }));
+  await screen.act(() => jest.advanceTimersByTime(500));
+  expect(screen.has('bia, falando')).toBe(true);
 });
 
 test('in a group there is nobody to add from the call, and being alone is said', async () => {
