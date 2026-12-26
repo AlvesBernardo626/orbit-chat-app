@@ -39,6 +39,14 @@ test('stays away when there is nothing to ask', async () => {
   expect(screen.has('Depois')).toBe(false);
 });
 
+test('waits while a call is being answered from its notification', async () => {
+  await open({ phase: 'offered' }, { alert: { answering: true } });
+  expect(screen.has('Depois')).toBe(false);
+  await screen.close();
+  await open({ phase: 'offered' }, { alert: { locked: true } });
+  expect(screen.has('Depois')).toBe(false);
+});
+
 test('"Você" keeps the update at hand', async () => {
   const { updates } = await open({ phase: 'offered', asking: false }, { Screen: YouScreen });
   await screen.press('Atualizar para 1.10.0');

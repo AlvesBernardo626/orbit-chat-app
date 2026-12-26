@@ -7,11 +7,12 @@ import { Sheet } from './Sheet';
 
 /** A new version of the app, from the offer to Android's own installer. */
 export function UpdateSheet() {
-  const { updates } = useApp();
+  const { updates, alerts } = useApp();
   const { phase, asking, version, size, progress, problem } = useStore(updates);
+  const { locked, answering } = useStore(alerts);
   const percent = `${Math.floor(progress * 100)}%`;
   return (
-    <Sheet visible={asking && phase !== 'none'} onClose={updates.later}>
+    <Sheet visible={asking && phase !== 'none' && !locked && !answering} onClose={updates.later}>
       <View style={styles.content}>
         <Text accessibilityRole="header" style={styles.title}>{`Orbit ${version}`}</Text>
         {phase === 'offered' && (
