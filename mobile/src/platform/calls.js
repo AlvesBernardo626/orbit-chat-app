@@ -1,13 +1,17 @@
 // What the call code shared with the desktop needs from this phone.
 import { MediaStream, RTCPeerConnection, RTCSessionDescription } from 'react-native-webrtc';
+import { MOBILE_PRESETS, tuneShareSenders } from '@shared/shareQuality';
 import { volumeOf } from '../state/volumes';
-import { getMicrophone } from './media';
+import { captureScreen, getMicrophone } from './media';
 import { createTracker } from './speaking';
 
-export function createCallPlatform(prefs) {
+/** @param share its `quality` is the one chosen for the current share */
+export function createCallPlatform(prefs, share) {
   return {
     rtc: { MediaStream, RTCPeerConnection, RTCSessionDescription },
     getMicrophone,
+    captureScreen: () => captureScreen(share.quality),
+    tuneShare: (video, audio, viewers) => tuneShareSenders(MOBILE_PRESETS, share.quality, video, audio, viewers),
     /** Android plays what arrives by itself; this only controls how loud. */
     playVoice(userId, stream, { muted }) {
       const [track] = stream.getAudioTracks();
@@ -20,7 +24,5 @@ export function createCallPlatform(prefs) {
       };
     },
     trackSpeaking: (stream, getStats) => createTracker(getStats),
-    // The phone does not share its screen yet.
-    tuneShare: async () => {},
   };
 }

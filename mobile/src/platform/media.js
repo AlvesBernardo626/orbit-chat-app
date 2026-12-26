@@ -1,7 +1,7 @@
 // Microphone and screen capture, failing with the same names as on the desktop.
 import { Dimensions } from 'react-native';
 import { mediaDevices } from 'react-native-webrtc';
-import { DEFAULT_QUALITY, getPreset, MOBILE_PRESETS } from '@shared/shareQuality';
+import { getPreset, MOBILE_PRESETS } from '@shared/shareQuality';
 
 // The library reports a refused microphone as SecurityError, and puts the name
 // of a screen capture failure in the message.
@@ -33,11 +33,13 @@ async function getMicrophone() {
   }
 }
 
-async function captureScreen({ width, height } = screenPixels()) {
-  const preset = getPreset(MOBILE_PRESETS, DEFAULT_QUALITY);
+/** Android asks the person every time. The whole screen, not one app: the
+ * others would vanish for who watches when changing apps. */
+async function captureScreen(quality, { width, height } = screenPixels()) {
+  const preset = getPreset(MOBILE_PRESETS, quality);
   const resolutionScale = Math.min(1, preset.height / Math.min(width, height));
   try {
-    return await mediaDevices.getDisplayMedia({ android: { createConfigForDefaultDisplay: true, resolutionScale } });
+    return releaseOnStop(await mediaDevices.getDisplayMedia({ android: { createConfigForDefaultDisplay: true, resolutionScale } }));
   } catch (err) {
     throw toDesktopError(err);
   }

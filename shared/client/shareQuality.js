@@ -16,6 +16,12 @@ const MOBILE_PRESETS = {
     light: { width: 854, height: 480, frameRate: 20, bitrate: 800_000, hint: 'motion', keep: 'balanced' },
   },
   maxTotalBitrate: 5_000_000,
+  // A phone captures as many frames as its screen shows, whatever is asked,
+  // so the limit goes on what is sent. And each viewer is one more copy to
+  // encode: past this many, fewer frames and a smaller image.
+  limitWhenSending: true,
+  fullQualityViewers: 4,
+  crowded: { frameRate: 15, scaleDownBy: 2 },
 };
 const DEFAULT_QUALITY = 'smooth';
 const AUDIO_BITRATE = 128_000;
@@ -28,18 +34,31 @@ function shareBitrate(profile, quality, viewers) {
   return Math.min(getPreset(profile, quality).bitrate, Math.floor(profile.maxTotalBitrate / Math.max(1, viewers)));
 }
 
+/** What one viewer gets, as WebRTC names it. */
+function shareLimits(profile, quality, viewers) {
+  const limits = { maxBitrate: shareBitrate(profile, quality, viewers) };
+  if (!profile.limitWhenSending) return limits;
+  const { frameRate } = getPreset(profile, quality);
+  if (viewers <= profile.fullQualityViewers) return { ...limits, maxFramerate: frameRate };
+  const { crowded } = profile;
+  return { ...limits, maxFramerate: Math.min(frameRate, crowded.frameRate), scaleResolutionDownBy: crowded.scaleDownBy };
+}
+
 async function tuneShareSenders(profile, quality, videoSender, audioSender, viewers) {
-  const tune = async (sender, maxBitrate, extra = {}) => {
+  const tune = async (sender, limits, extra = {}) => {
     if (!sender) return;
     const params = { ...sender.getParameters(), ...extra };
     if (!params.encodings || !params.encodings.length) return;
-    params.encodings.forEach((encoding) => { encoding.maxBitrate = maxBitrate; });
+    params.encodings.forEach((encoding) => {
+      if (profile.limitWhenSending) { delete encoding.maxFramerate; delete encoding.scaleResolutionDownBy; }
+      Object.assign(encoding, limits);
+    });
     await sender.setParameters(params).catch(() => {});
   };
   await Promise.all([
-    tune(videoSender, shareBitrate(profile, quality, viewers), { degradationPreference: getPreset(profile, quality).keep }),
-    tune(audioSender, AUDIO_BITRATE),
+    tune(videoSender, shareLimits(profile, quality, viewers), { degradationPreference: getPreset(profile, quality).keep }),
+    tune(audioSender, { maxBitrate: AUDIO_BITRATE }),
   ]);
 }
 
-export { DESKTOP_PRESETS, MOBILE_PRESETS, DEFAULT_QUALITY, getPreset, shareBitrate, tuneShareSenders };
+export { DESKTOP_PRESETS, MOBILE_PRESETS, DEFAULT_QUALITY, getPreset, shareBitrate, shareLimits, tuneShareSenders };

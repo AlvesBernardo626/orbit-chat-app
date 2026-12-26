@@ -33,3 +33,21 @@ test('an unknown saved quality falls back to the default', () => {
   const profile = quality.DESKTOP_PRESETS;
   assert.equal(quality.getPreset(profile, 'inexistente'), quality.getPreset(profile, quality.DEFAULT_QUALITY));
 });
+
+test('a phone limits frames as it sends, and shrinks the image past four viewers', () => {
+  const { shareLimits, MOBILE_PRESETS, DESKTOP_PRESETS } = quality;
+  assert.deepEqual(shareLimits(MOBILE_PRESETS, 'smooth', 1), { maxBitrate: 2_500_000, maxFramerate: 30 });
+  assert.deepEqual(shareLimits(MOBILE_PRESETS, 'smooth', 4), { maxBitrate: 1_250_000, maxFramerate: 30 });
+  assert.deepEqual(shareLimits(MOBILE_PRESETS, 'smooth', 5), { maxBitrate: 1_000_000, maxFramerate: 15, scaleResolutionDownBy: 2 });
+  assert.deepEqual(shareLimits(MOBILE_PRESETS, 'sharp', 2), { maxBitrate: 2_000_000, maxFramerate: 15 });
+  assert.deepEqual(shareLimits(DESKTOP_PRESETS, 'smooth', 5), { maxBitrate: 2_400_000 });
+});
+
+test('the image grows back when the fifth viewer leaves', async () => {
+  const encoding = {};
+  const sender = { getParameters: () => ({ encodings: [encoding] }), setParameters: async () => {} };
+  await quality.tuneShareSenders(quality.MOBILE_PRESETS, 'smooth', sender, null, 5);
+  assert.deepEqual(encoding, { maxBitrate: 1_000_000, maxFramerate: 15, scaleResolutionDownBy: 2 });
+  await quality.tuneShareSenders(quality.MOBILE_PRESETS, 'smooth', sender, null, 4);
+  assert.deepEqual(encoding, { maxBitrate: 1_250_000, maxFramerate: 30 });
+});
