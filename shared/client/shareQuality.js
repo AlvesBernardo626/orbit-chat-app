@@ -47,10 +47,11 @@ function shareLimits(profile, quality, viewers) {
 async function tuneShareSenders(profile, quality, videoSender, audioSender, viewers) {
   const tune = async (sender, limits, extra = {}) => {
     if (!sender) return;
-    const params = { ...sender.getParameters(), ...extra };
+    // Not a copy: on the phone these know how to write themselves for Android.
+    const params = Object.assign(sender.getParameters(), extra);
     if (!params.encodings || !params.encodings.length) return;
     params.encodings.forEach((encoding) => {
-      if (profile.limitWhenSending) { delete encoding.maxFramerate; delete encoding.scaleResolutionDownBy; }
+      if (profile.limitWhenSending) Object.assign(encoding, { maxFramerate: undefined, scaleResolutionDownBy: undefined });
       Object.assign(encoding, limits);
     });
     await sender.setParameters(params).catch(() => {});

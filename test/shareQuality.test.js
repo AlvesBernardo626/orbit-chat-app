@@ -49,5 +49,5 @@ test('the image grows back when the fifth viewer leaves', async () => {
   await quality.tuneShareSenders(quality.MOBILE_PRESETS, 'smooth', sender, null, 5);
   assert.deepEqual(encoding, { maxBitrate: 1_000_000, maxFramerate: 15, scaleResolutionDownBy: 2 });
   await quality.tuneShareSenders(quality.MOBILE_PRESETS, 'smooth', sender, null, 4);
-  assert.deepEqual(encoding, { maxBitrate: 1_250_000, maxFramerate: 30 });
+  assert.deepEqual(JSON.parse(JSON.stringify(encoding)), { maxBitrate: 1_250_000, maxFramerate: 30 });
 });
