@@ -59,16 +59,18 @@ export function CallScreen({ navigation }) {
       <ConnectionBar />
 
       <ScrollView contentContainerStyle={styles.people}>
-        {people.map((p) => (
-          <Person
-            key={p.id}
-            person={p}
-            mine={p.id === me.id}
-            size={people.length > 4 ? 76 : 112}
-            watching={watching && connected}
-            onPress={() => setLouder(p)}
-          />
-        ))}
+        <View style={styles.grid}>
+          {people.map((p) => (
+            <Person
+              key={p.id}
+              person={p}
+              mine={p.id === me.id}
+              size={people.length > 4 ? 76 : 112}
+              watching={watching && connected}
+              onPress={() => setLouder(p)}
+            />
+          ))}
+        </View>
         {sharing.map(({ id, user }) => (
           <Text key={id} style={styles.notice}>{`${user.username} está transmitindo a tela`}</Text>
         ))}
@@ -178,7 +180,8 @@ const styles = StyleSheet.create({
   name: { color: colors.text, fontFamily: fonts.strong, fontSize: 19 },
   about: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 15, textAlign: 'center' },
   held: { color: colors.away },
-  people: { flexGrow: 1, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'center', justifyContent: 'center', gap: 12, padding: 16 },
+  people: { flexGrow: 1, justifyContent: 'center', gap: 16, padding: 16 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12 },
   person: { alignItems: 'center', gap: 10, paddingVertical: 10, borderRadius: 16 },
   pressed: { backgroundColor: colors.panel },
   ring: { padding: 4, borderWidth: 3, borderColor: 'transparent' },
@@ -188,6 +191,6 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger, borderWidth: 2, borderColor: colors.void,
   },
   personName: { color: colors.text, fontFamily: fonts.text, fontSize: 16 },
-  notice: { width: '100%', color: colors.textSoft, fontFamily: fonts.text, fontSize: 16, textAlign: 'center' },
+  notice: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 16, textAlign: 'center' },
   controls: { flexDirection: 'row', justifyContent: 'space-evenly', paddingHorizontal: 8, paddingTop: 12, paddingBottom: 20 },
 });
