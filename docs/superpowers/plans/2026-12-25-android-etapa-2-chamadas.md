@@ -402,3 +402,60 @@ precisam do servidor real com a parte nova, então ficam depois da publicação.
 Depuração por Wi-Fi ligada (Tarefas 4, 6, 7 e 8), um fone Bluetooth, alguém que
 faça uma ligação comum para o celular e, no fim, dados móveis e a conta real dele
 em uma chamada com um amigo.
+
+## Fim da etapa
+
+Publicada como 1.8.0 em 25/12/2026. A revisão independente não achou nada
+crítico; estes pontos foram corrigidos, cada um com um teste que falhava antes:
+
+- oferta abre o microfone antes de atender (cliente)
+- servidor repassa oferta/candidatos antes do atendimento
+- app aberto duas vezes no PC continua tocando
+- atendida que nunca conecta não acaba
+- participante fantasma ao cair entrando
+- tela de chamada não se fecha por baixo de outra / segunda tela pela faixa
+
+### Decisões tomadas durante a construção
+
+- Tarefa 1: createCallRegistry também tem together() e closeGroup(); clear() devolve {call}|{groupId}|null — faltavam no plano para checar amizade, apagar grupo e encerrar grupo antigo — custo se errado: nenhum visível
+- Tarefa 2: o servidor trata os eventos de chamada de cada conexão em ordem (handleCall) — desistir logo após ligar podia chegar antes do convite e deixar o outro tocando — custo se errado: um sinal lento atrasa os seguintes daquela pessoa
+- Tarefa 2: call_ended encerra só localmente, sem call:end — o aviso atrasado recusaria uma ligação nova da mesma pessoa — custo: nenhum, o servidor já esqueceu a chamada
+- Tarefa 2: frases num módulo próprio, callProblem.js, usado pelos dois gerentes — evita import circular
+- Tarefa 3: o teste de janelas já passava antes de mudar o app.js, porque as frases e regras ficaram na lógica compartilhada (tarefa 2, vistas falhar lá) — sem RED próprio nesta tarefa
+- Tarefa 4: serviço comum + HeadlessJsTaskContext no módulo, em vez de estender HeadlessJsTaskService — a classe base não encerra a tarefa quando o serviço para, e o toque também precisa dos temporizadores — custo: nenhum visível
+- Tarefa 4: ring(title, text) em vez de ring(title) — a notificação precisa dizer se é grupo
+- Tarefa 4: celular fora da rede; a prova do passo 5 fica para antes da tarefa 7 e as tarefas 5 e 6 seguem com testes — se os temporizadores pararem, muda só o módulo nativo e o relógio do peerWatch
+- Tarefa 5: se o microfone for recusado ou o serviço falhar ao atender, a ligação continua tocando em vez de ser recusada — a pessoa ainda pode permitir e atender — custo: quem liga espera um pouco mais
+- Tarefa 5: session.onLeaving() novo, chamado antes de esquecer o login — sem ele o call:end sairia depois de auth:logout
+- Tarefa 5: a notificação só tem "Silenciar" depois que alguém atende — antes não há microfone para silenciar
+- Tarefa 6: "Você" não mudou — o plano citava o arquivo sem dizer o quê, e o aviso de notificações aparece sozinho na primeira entrada
+- Tarefa 6: volume com botões de 10% e toque na linha, sem biblioteca de controle deslizante
+- Tarefa 6: formatDuration foi para shared/client/labels.js, usado pelos dois apps
+- Tarefa 7: durante a chamada os botões são achados pela cor na imagem, não por uiautomator — o relógio muda a cada segundo e o uiautomator só lê tela parada — se errado, o roteiro quebra ao mudar cor ou posição dos botões
+- Tarefa 7: limite de 240 s em vez de 180 s — instalar por Wi-Fi e 60 s de tela apagada não cabem com folga em 180 s — se errado, uma falha demora 1 min a mais para aparecer
+- Tarefa 7: CallScreen com a grade de pessoas num View próprio — alignContent não centralizava dentro da rolagem — se errado, só aparência
+- Tarefa 7: calls.js, people.js — createAccounts/exposeCalls foram para test/e2e/people.js, em vez de vir de server.js — os dois roteiros precisam das mesmas contas — se errado, só organização
+- Revisão: PC sem requestSingleInstanceLock — o servidor agora avisa as outras janelas da mesma sessão, o que resolve o toque; travar em uma janela mudaria o app para quem usa --profile — custo se errado: duas janelas abertas seguem possíveis
+- Revisão: tocar com o app fechado e atender pela notificação — fica para a etapa 4, como no desenho — custo: até lá só toca com o Orbit aberto ou em segundo plano
+- Revisão: transmitir a tela pelo celular — etapa 3, como no desenho — custo: nenhum nesta etapa
+- Revisão: comportamento no aparelho — coberto por test:phone e pelas provas da tarefa 8 — custo: fone e troca para dados móveis seguem sem prova
+- Revisão: entrar num grupo com a lista desatualizada e ficar esperando sozinho — já era assim no PC, a pessoa vê que está só e pode sair — custo: espera à toa
+- Revisão: redefinir a senha ou a sessão vencer durante a chamada — a chamada segue direto entre os aparelhos, e ao sair da conta o app a encerra (session.onLeaving) — não provado em aparelho — custo: chamada continua até desligar
+- Revisão: promessas rejeitadas em _onOffer/_onAnswer se a chamada acaba no meio — viram só registro no console, a chamada já foi limpa — custo: ruído no registro
+- Revisão: outro app de chamadas (WhatsApp, por exemplo) disputando o microfone — não é tratado: o Orbit só se cala numa ligação comum, porque perder o foco de áudio também acontece com um vídeo — custo: os dois sons juntos, ou o microfone mudo sem aviso; não provado em aparelho
+- Revisão: phone-proofs.js não versionado — era temporário, apagado — custo: nenhum
+- Tarefa 8: a queda do Wi-Fi foi provada cortando a rede só do app — desligar o Wi-Fi derruba a depuração e o caminho ao servidor local — custo se errado: a troca real de rede (Wi-Fi para dados) só se prova com o servidor real
+- Tarefa 8: seguir sem a prova do fone Bluetooth/com fio — o dono está sem fone e o celular ainda não é distribuído (etapa 4) — custo se errado: som sair no lugar errado com fone, só no celular
+- Tarefa 8: etapa fechada sem a prova em dados móveis — o dono está sem dados neste celular e decidiu seguir — custo se errado: chamadas do celular entre redes diferentes podem não conectar ou não voltar ao trocar de rede
+
+### Pontos menores, para depois
+
+- quem entra num grupo em andamento não sabe quem já estava mudo (já era assim no PC)
+- o status "Não perturbe" promete "sem notificações de chamada", mas PC e celular tocam do mesmo jeito (já era assim)
+- se o celular perder o servidor no instante em que o outro desliga, só desiste pelo limite de 30 s do peerWatch (igual ao PC) — medir com phone-probe.js
+- os dois se ligam ao mesmo tempo: a frase mostrada é a errada
+- um grupo tocando recusa ligações 1:1 como "ocupado" por até 55 s
+- no celular, se o pedido de permissão nunca responder, não dá para ligar até reabrir o app
+- handleCall no servidor não tem limite de tempo se o banco travar
+- OrbitCallService guarda o ouvinte ao recarregar e pode ficar iniciado por um "Sair" atrasado
+- compatibilidade provada só com 1.7.0; com 1.6.1 foi por leitura
