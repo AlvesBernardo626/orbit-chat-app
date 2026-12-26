@@ -4,11 +4,11 @@ const { connect, call, register } = require('../helpers/server');
 
 const NAMES = ['ana', 'bia', 'caio'];
 
-/** Three friends in one group; ana is also logged in a second time. */
-async function createAccounts(port) {
+/** Friends of ana, all in one group; ana is also logged in a second time. */
+async function createAccounts(port, names = NAMES) {
   const url = `http://127.0.0.1:${port}`;
   const users = [];
-  for (const name of NAMES) {
+  for (const name of names) {
     const socket = connect(url);
     users.push({ socket, ...await register(socket, name) });
   }

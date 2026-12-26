@@ -12,6 +12,7 @@
     "test:calls": "node test/e2e/calls.js",
     "test:chat": "node test/e2e/chat.js",
     "test:phone": "node test/e2e/phone.js",
+    "test:phone:share": "node test/e2e/phoneShare.js",
     "server:test": "node test/e2e/server.js",
     "dist": "electron-builder --win nsis"
   },
