@@ -375,16 +375,16 @@ precisam do servidor real com a parte nova, então ficam depois da publicação.
 
 | Prova em casa | Resultado |
 |---|---|
-| 15 minutos com a tela apagada, em Wi-Fi | |
-| Wi-Fi desligado e religado no meio, tendo ligado e tendo atendido: volta em até 30 s | |
-| Fone Bluetooth: conectar antes, no meio e desligar no meio | |
-| Fone com fio, se houver | |
-| No ouvido, a tela apaga; no viva-voz, não | |
-| Ligação comum no meio: cala, e volta como estava | |
-| Música tocando para no início e volta no fim | |
-| Fechar pelos recentes: a chamada segue e "Sair" funciona | |
-| Notificações recusadas: a chamada funciona | |
-| Bateria e dados gastos em 15 minutos | |
+| 15 minutos com a tela apagada, em Wi-Fi | OK: áudio nos dois sentidos o tempo todo, nenhuma falha |
+| Wi-Fi desligado e religado no meio, tendo ligado e tendo atendido: volta em até 30 s | OK cortando a rede só do app: 10 s fora, volta em 0,8 s (atendeu) e 1,8 s (ligou); 18 s fora, volta em 6,7 s. Desligar o Wi-Fi derruba também o caminho ao servidor local, então a troca real fica para o passo 5 |
+| Fone Bluetooth: conectar antes, no meio e desligar no meio | NÃO PROVADO em aparelho: o dono está sem fone. A escolha da saída só tem testes |
+| Fone com fio, se houver | NÃO PROVADO, sem fone |
+| No ouvido, a tela apaga; no viva-voz, não | OK, visto pelo dono; o sensor só responde com o som no ouvido |
+| Ligação comum no meio: cala, e volta como estava | OK: calado durante a ligação, e 2 s depois dela de volta ao viva-voz com o microfone aberto |
+| Música tocando para no início e volta no fim | OK, relatado pelo dono |
+| Fechar pelos recentes: a chamada segue e "Sair" funciona | OK: a faixa volta ao reabrir, e sair solta o microfone |
+| Notificações recusadas: a chamada funciona | OK |
+| Bateria e dados gastos em 15 minutos | 3 pontos (54% para 51%, 115 mAh), 4,7 MB recebidos e 4,8 MB enviados |
 
 - [ ] **Passo 2: Revisão independente** do conjunto, correções com teste e a suíte inteira: `npm test`, `npm run test:chat`, `npm run test:calls` (também com o 1.7.0), `npx jest`, `npm run test:phone` — Expected: tudo PASS.
 - [ ] **Passo 3: Commit** `Record the phone results of the calls stage`

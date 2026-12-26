@@ -34,7 +34,7 @@ const shell = (command) => adb('shell', command);
 
 async function findPhone() {
   const { stdout } = await run(ADB, ['devices']).catch(() => ({ stdout: '' }));
-  const [found] = stdout.split('\n').map((line) => line.trim().split(/\s+/)).filter(([, state]) => state === 'device');
+  const [found] = stdout.split('\n').map((line) => line.trim().split('\t')).filter(([, state]) => state === 'device');
   if (!found) throw new Error('nenhum celular em depuração: ligue a depuração por USB ou Wi-Fi e confira "adb devices"');
   if (!fs.existsSync(APK)) throw new Error('falta a versão de teste: ORBIT_SERVER=local ./gradlew assembleDebug, em mobile/android');
   [serial] = found;
