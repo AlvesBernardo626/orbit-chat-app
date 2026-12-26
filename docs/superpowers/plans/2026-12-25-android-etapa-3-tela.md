@@ -235,13 +235,13 @@ assert.deepEqual(shareLimits(DESKTOP_PRESETS, 'smooth', 5), { maxBitrate: 2_400_
 
 | Prova | Resultado |
 |---|---|
-| Ver um vídeo com som transmitido por um PC, em tela cheia: imagem e som juntos | |
-| Zoom com os dedos e troca entre duas pessoas transmitindo | |
-| Transmitir o celular abrindo outros apps e um jogo; quem está no PC acompanha | |
-| Parar pela notificação e pelo aviso do próprio Android | |
-| Bloquear o celular no meio: a transmissão para, a chamada segue, o aviso aparece ao voltar | |
-| Ligação comum no meio de uma transmissão que se assiste: o som da tela cala e volta | |
-| 10 minutos para 4 pessoas sem travar (medido na Tarefa 6) | |
+| Ver um vídeo com som transmitido por um PC, em tela cheia: imagem e som juntos | Passou, dito pelo dono |
+| Zoom com os dedos e troca entre duas pessoas transmitindo | Passou, dito pelo dono; as duas transmissões juntas aparecem no registro |
+| Transmitir o celular abrindo outros apps e um jogo; quem está no PC acompanha | Passou; no registro, 720x1560 caindo até 480x1040, e a imagem deita com o celular |
+| Parar pela notificação e pelo aviso do próprio Android | Passou na segunda sessão, pelos dois caminhos, com a chamada seguindo. Na primeira, "Parar" e "Silenciar" estavam brancos sobre branco no tema escuro; corrigido |
+| Bloquear o celular no meio: a transmissão para, a chamada segue, o aviso aparece ao voltar | Passou na segunda sessão, com o bloqueio automático de volta ao normal |
+| Ligação comum no meio de uma transmissão que se assiste: o som da tela cala e volta | Sem prova em aparelho; coberto por teste de unidade |
+| 10 minutos para 4 pessoas sem travar (medido na Tarefa 6) | Passou: 28 a 30 quadros em 720x1552, 38,5 a 41,7 °C, aquecimento moderado, memória estável, bateria de 31% a 26% |
 
 - [ ] **Passo 2: Revisão independente** do conjunto, correções com teste e a suíte inteira: `npm test`, `npx jest`, `npm run test:chat`, `npm run test:calls` (também com o 1.8.0), `npm run test:phone`, `npm run test:phone:share` — Expected: tudo PASS.
 - [ ] **Passo 3: Commit** `Record the phone results of the screen stage`
@@ -257,3 +257,43 @@ assert.deepEqual(shareLimits(DESKTOP_PRESETS, 'smooth', 5), { maxBitrate: 2_400_
 
 Seguem sem prova em aparelho: fone Bluetooth ou com fio e troca de Wi-Fi para
 dados móveis. Entram aqui se um fone ou um chip com dados aparecer.
+
+## Resultado
+
+Com 9 pessoas assistindo, o celular mandava a imagem inteira para quase todas:
+o codificador do aparelho ignora o pedido de imagem menor. O Orbit passou a
+encolher o quadro antes (`VideoCodecs.kt`): 360x776 a 15 quadros para todas.
+
+A revisão independente cobriu até `76ff108`. Vieram depois, e só têm teste:
+as correções dela, `VideoCodecs.kt` e as cores dos botões da notificação.
+
+### Decisões tomadas na construção
+
+- callStore grava share.quality antes de toggleScreenShare — sem mudar o contrato do PC — custo: nenhum
+- o defeito das ofertas cruzadas é menor que o do plano — provado em janelas reais (oferta atrasada 200 ms, 5 cruzamentos): a imagem já chegava aos dois; o que se perde é o som da tela de quem transmite com som contra quem transmite sem. O teste passa a exigir que os dois lados terminem com a mesma negociação — custo se errado: nenhum, a correção cobre os dois casos
+- módulo novo shared/client/negotiation.js, usado por call.js e groupCall.js, em vez de repetir a regra nos dois — ofertas, respostas e candidatos de uma conexão em fila — custo: mexe no caminho de toda chamada, coberto por test:calls
+- oferta sem resposta há mais de 5 s conta como perdida — sem isso, quem ligou e perdeu o servidor ao transmitir ignoraria para sempre as ofertas do outro — custo: em rede com mais de 5 s de atraso, volta ao comportamento de hoje
+- as janelas de teste abrem com o freio de janelas cobertas do Chrome desligado — sem isso a imagem sintética parava e o teste media de 0 a 14 s ao acaso; com ele, a tela aparece em ~0,5 s sozinha ou cruzando — custo: os testes de janela não veem problemas que só apareçam com a janela coberta
+- em dados móveis a escolha não é guardada — senão escolher "Internet lenta" na rua mudaria o padrão do Wi-Fi — custo: quem sempre usa dados escolhe toda vez
+- callStore ganha shareEnded(), screenSound() e shareOptions(), ligados em createServices — é por onde os avisos da lógica compartilhada chegam ao estado — custo: nenhum
+- legendas curtas ("Mic", "Tela") e com aumento de letra limitado a 1,3, em vez de sumirem — cinco botões em 360 dp dão 68 dp cada, e legenda sumida deixa só o ícone — custo: quem usa letra muito grande lê a legenda um pouco menor; o leitor de tela diz o nome completo
+- o som da tela no celular é provado pelos relatórios de recepção que o celular devolve ao PC; ensurdecer fica nos testes de unidade e na prova do dono — o PC não tem como medir o que o celular toca — custo: uma falha só no alto-falante apareceria na prova do dono
+- girar a imagem no PC é provado pelo dono, com o celular na mão — a biblioteca só segue o sensor de inclinação, não a tela; mudar isso pede um remendo na biblioteca — custo: com o celular parado numa mesa e um app que force a tela deitada, quem assiste vê a imagem menor, com faixas pretas, até alguém mexer no celular
+- a cor de telas de teste (canvas) muda um pouco em alguns decodificadores do celular; conferir com tela real na prova do dono — custo: cores levemente diferentes ao assistir
+- quem transmite na 1.8.0 não aparece para quem entra depois — o defeito está na versão publicada; some quando todos atualizarem — custo: até lá, a pessoa precisa parar e transmitir de novo
+- respostas não são ligadas ao convite exato — igual ao que já era e se recupera sozinho — custo: raro atraso ao ligar e desligar rápido
+- a tela segue transmitida durante uma ligação telefônica comum — só o som para; a notificação com "Parar" continua — custo: quem assiste vê a tela da ligação
+- fechar o app pelos recentes mantém chamada e transmissão — decidido na etapa 2, "Parar" segue visível — custo: alguém pode achar que fechou tudo
+- se o Android destruir a tela do Orbit com a pergunta aberta, transmitir só volta ao reabrir o app — limite da biblioteca, raro — custo: reabrir o app
+- sem limite de dados ao assistir em rede móvel — o plano já adiava — custo: consumo alto para quem assiste no 4G
+- VideoCodecs.kt encolhe o quadro antes do codificador do aparelho (fora do plano; exige registrar também os decodificadores da biblioteca) — custo: se a biblioteca mudar suas fábricas, revisar este arquivo. Prova no A54: "com cinco assistindo…" RED (720x1552) → GREEN (360x776). Revisor independente não viu este arquivo.
+- os botões da notificação têm cor própria, a mesma no tema claro e no escuro — no claro só a conta de contraste garante a leitura, sem prova em aparelho — custo: trocar a cor
+
+### Ficou para depois
+
+- em grupo a imagem do celular leva ~25 s para chegar à nitidez cheia
+- reconexão no meio fecha a tela cheia de quem assiste
+- aviso de que o Android encerrou a transmissão só aparece na tela da chamada, sem anúncio para leitor de tela
+- consumo em dados móveis mostrado só para a opção marcada
+- transformar conversa a dois em grupo encerra a transmissão sem avisar
+- sensor de inclinação pode ficar ligado depois de parar (suspeita)
