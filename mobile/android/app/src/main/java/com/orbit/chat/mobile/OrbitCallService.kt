@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
@@ -141,12 +142,14 @@ class OrbitCallService : Service() {
         .setUsesChronometer(talking)
         .setWhen(if (talking) shown.connectedAt else System.currentTimeMillis())
         .setContentIntent(openApp(context))
+        // Has its own "hang up", and Android doesn't fold it, buttons and all,
+        // together with the library's notification.
+        .setStyle(NotificationCompat.CallStyle.forOngoingCall(Person.Builder().setName(shown.title.ifBlank { "Orbit" }).build(), tell(HANG_UP)))
         .setDeleteIntent(tell(SHOW_AGAIN)) // recent versions let it be swiped away
         .apply {
           // Nothing to mute until someone answers.
           if (talking) addAction(0, if (shown.muted) "Ativar microfone" else "Silenciar", tell(MUTE))
           if (shown.sharing) addAction(0, "Parar", tell(STOP_SHARING))
-          addAction(0, "Sair", tell(HANG_UP))
         }
         .build()
     }

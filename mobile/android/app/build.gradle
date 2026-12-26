@@ -57,6 +57,10 @@ react {
 }
 
 afterEvaluate {
+    // React Native only looks for changes inside mobile/.
+    tasks.matching { it.name ==~ /createBundle.*JsAndAssets/ }.configureEach {
+        inputs.dir("../../../shared").withPathSensitivity(PathSensitivity.RELATIVE)
+    }
     tasks.named("createBundleDebugJsAndAssets") {
         devEnabled = true
         inputs.property("orbitServer", System.getenv("ORBIT_SERVER") ?: "hosted")
