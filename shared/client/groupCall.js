@@ -346,7 +346,10 @@ class GroupCallManager {
       entry = this._ensurePeer({ id: from });
       await this._addLocalTracks(entry);
     }
+    const arriving = !entry.pc.remoteDescription;
     await entry.negotiation.receiveOffer(sdp).catch(() => {});
+    // Whoever arrives only offers a voice, and an answer can't add to that.
+    if (arriving && entry.screenSender) entry.negotiation.offer().catch(() => {});
     this._notify();
   }
 

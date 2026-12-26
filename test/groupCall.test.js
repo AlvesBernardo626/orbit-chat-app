@@ -235,3 +235,18 @@ test('asking twice while the screen is being chosen captures once', async () => 
   await settle();
   assert.deepEqual([asked.length, ana.call.sharingLocal], [1, true]);
 });
+
+test('whoever joins during a share sees and hears it', async () => {
+  const { ana, bia, caio } = await connected();
+  caio.call.leaveCall();
+  await settle();
+  await ana.call.toggleScreenShare();
+  await settle();
+  caio.call.joinActiveCall({ id: 'turma' });
+  await settle();
+  const kinds = (person) => person.call.peers.get('ana').remoteScreenStream?.getTracks().map((t) => t.kind).sort();
+  assert.deepEqual(kinds(caio), ['audio', 'video']);
+  assert.deepEqual(kinds(bia), ['audio', 'video']);
+  assert.ok(caio.call.peers.get('ana').remoteSharing);
+  assert.deepEqual(heard(caio), ['ana', 'bia']);
+});
