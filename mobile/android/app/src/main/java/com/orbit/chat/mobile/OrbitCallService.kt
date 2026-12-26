@@ -10,6 +10,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
@@ -112,6 +115,13 @@ class OrbitCallService : Service() {
       PendingIntent.FLAG_IMMUTABLE,
     )
 
+    /** In a call notification the color of the text becomes the color of the
+     * button. Without one, Samsung writes white on white in the dark theme;
+     * on this one both white and black can be read. */
+    private fun button(text: String) = SpannableString(text).apply {
+      setSpan(ForegroundColorSpan(0xFF7062EC.toInt()), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+    }
+
     private fun build(context: Context): Notification {
       notifications(context).createNotificationChannel(
         NotificationChannel(CHANNEL, "Chamada em andamento", NotificationManager.IMPORTANCE_LOW),
@@ -148,8 +158,8 @@ class OrbitCallService : Service() {
         .setDeleteIntent(tell(SHOW_AGAIN)) // recent versions let it be swiped away
         .apply {
           // Nothing to mute until someone answers.
-          if (talking) addAction(0, if (shown.muted) "Ativar microfone" else "Silenciar", tell(MUTE))
-          if (shown.sharing) addAction(0, "Parar", tell(STOP_SHARING))
+          if (talking) addAction(0, button(if (shown.muted) "Ativar microfone" else "Silenciar"), tell(MUTE))
+          if (shown.sharing) addAction(0, button("Parar"), tell(STOP_SHARING))
         }
         .build()
     }

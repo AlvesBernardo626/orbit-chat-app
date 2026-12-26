@@ -149,15 +149,36 @@ async function openPhone() {
   await onPhone('Conversas', 'o celular entrou na conta');
 }
 
+/** How much the letters of a button stand out from it, from 1 to 21. Looks at
+ * nothing but the inside of the button. */
+async function contrast([x1, y1, x2, y2]) {
+  const { stdout } = await run(ADB, ['-s', serial, 'exec-out', 'screencap'], { maxBuffer: 1 << 26, encoding: 'buffer' });
+  const width = stdout.readUInt32LE(0);
+  const [marginX, marginY] = [(x2 - x1) >> 2, (y2 - y1) >> 2]; // the corners are round
+  const colors = new Map();
+  for (let y = y1 + marginY; y < y2 - marginY; y++) {
+    for (let x = x1 + marginX; x < x2 - marginX; x++) {
+      const color = stdout.readUIntBE(16 + (y * width + x) * 4, 3);
+      colors.set(color, (colors.get(color) || 0) + 1);
+    }
+  }
+  const light = (color) => {
+    const [r, g, b] = [color >> 16, (color >> 8) & 255, color & 255].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [[fill]] = [...colors].sort((a, b) => b[1] - a[1]);
+  const against = (color) => (Math.max(light(color), light(fill)) + 0.05) / (Math.min(light(color), light(fill)) + 0.05);
+  return Math.max(...[...colors].filter(([, count]) => count > 30).map(([color]) => against(color)));
+}
+
 /** Presses a button of the notification that says `text`, one of Orbit's.
  * Reads the shade, where other apps may have theirs, but tells nothing about
- * them. */
+ * them. The button has to be readable. */
 async function pressNotification(text, button) {
   const find = (xml, label) => {
     const [, bounds] = xml.match(new RegExp(`(?:text|content-desc)="${label}"[^>]*bounds="([^"]*)"`)) || [];
     if (!bounds) return null;
-    const [x1, y1, x2, y2] = bounds.match(/\d+/g).map(Number);
-    return `${(x1 + x2) >> 1} ${(y1 + y2) >> 1}`;
+    return bounds.match(/\d+/g).map(Number);
   };
   await shell('cmd statusbar expand-notifications');
   try {
@@ -166,11 +187,16 @@ async function pressNotification(text, button) {
       const xml = await adb('exec-out', 'uiautomator', 'dump', '/dev/tty').catch(() => '');
       const at = find(xml, button);
       if (at) {
-        await shell(`input tap ${at}`);
+        const readable = await contrast(at);
+        if (readable < 4) throw new Error(`mal se lê "${button}" na notificação: contraste ${readable.toFixed(1)}`);
+        await shell(`input tap ${(at[0] + at[2]) >> 1} ${(at[1] + at[3]) >> 1}`);
         return;
       }
       const row = find(xml, text); // still folded: pull it open
-      if (row) await shell(`input swipe ${row} ${row.split(' ')[0]} ${Number(row.split(' ')[1]) + 400} 400`);
+      if (row) {
+        const [x, y] = [(row[0] + row[2]) >> 1, (row[1] + row[3]) >> 1];
+        await shell(`input swipe ${x} ${y} ${x} ${y + 400} 400`);
+      }
     }
     throw new Error(`"${button}" não está na notificação do Orbit`);
   } finally {
