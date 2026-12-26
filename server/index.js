@@ -4,10 +4,14 @@ const { Server } = require('socket.io');
 const { createDb, MAX_FILE_BYTES } = require('./db');
 const { getIceServers } = require('./turn');
 const { createCallRegistry } = require('./calls');
+const { createPush } = require('./push');
+const { createAlerts } = require('./alerts');
 const { SLOTS, parseImage, hashOf, toLight } = require('./media');
 const { PORT, STATUSES } = require('../shared/constants');
 
 const VALID_STATUSES = STATUSES;
+// How long a phone stays connected after the person leaves the app.
+const BACKGROUND_MS = 30000;
 
 // Ids go straight into database queries, where an object would be read as a
 // query operator and match other people's data — only plain strings pass.
@@ -20,7 +24,10 @@ function isValidPayload(payload) {
   return !Array.isArray(payload.memberIds) || payload.memberIds.every((id) => typeof id === 'string');
 }
 
-async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
+async function startServer(mongoUri, {
+  port = PORT, host = '127.0.0.1', backgroundMs = BACKGROUND_MS,
+  push = createPush({ serviceAccount: process.env.FIREBASE_SERVICE_ACCOUNT }),
+} = {}) {
   const db = await createDb(mongoUri);
   const app = express();
   const httpServer = http.createServer(app);
@@ -119,6 +126,11 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
 
   /** userId -> Set<socket.id> */
   const presence = new Map();
+  /** Connections of phones whose app is not on the screen: Android may have
+   * frozen it, so what is sent there may only be seen much later. */
+  const asleep = new Set();
+  const awake = (userId) => [...(presence.get(userId) || [])].some((id) => !asleep.has(id));
+  const alerts = createAlerts({ push, db, awake });
 
   function effectiveStatus(user) {
     if (!presence.has(user.id) || presence.get(user.id).size === 0) return 'offline';
@@ -266,6 +278,17 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       send(socket, `user:${currentUserId}`, event, payload);
     }
 
+    let sleepTimer = null;
+    function setBackground(background) {
+      clearTimeout(sleepTimer);
+      if (!background) { asleep.delete(socket.id); return; }
+      asleep.add(socket.id);
+      sleepTimer = setTimeout(() => {
+        if (calls.isOn(currentUserId, device)) setBackground(true);
+        else socket.disconnect(true);
+      }, backgroundMs);
+    }
+
     async function joinSession(user, token) {
       currentUserId = user.id;
       device = db.sessionId(token);
@@ -345,6 +368,20 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     handle('ice:config', async (_payload, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       ack({ iceServers: await getIceServers() });
+    });
+
+    /** null: this phone wants no alerts. */
+    handle('push:register', async ({ pushId }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      if (pushId !== null && (typeof pushId !== 'string' || !pushId || pushId.length > 4096)) return ack({ error: 'invalid_request' });
+      await db.setPushId(device, pushId);
+      ack({ ok: true });
+    });
+
+    handle('app:background', ({ background }, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      setBackground(!!background);
+      ack({ ok: true });
     });
 
     handle('profile:update', async (patch, ack) => {
@@ -449,6 +486,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (result.repeated) return;
       toOwnDevices('message:own', { message: result.message });
       notify(to, 'message:receive', result.message);
+      alerts.directMessage(currentUserId, to);
     });
 
     handle('messages:history', async ({ withUserId }, ack) => {
@@ -575,6 +613,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       group.members.forEach((id) => {
         if (id !== currentUserId) notify(id, 'group:message:receive', message);
       });
+      alerts.groupMessage(currentUserId, group);
     });
 
     handle('group:messages:history', async ({ groupId }, ack) => {
@@ -762,6 +801,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     handleCall('call:mic-state', relay('call:mic-state'));
 
     handle('disconnect', async () => {
+      setBackground(false);
       if (!currentUserId) return;
       if (!io.sockets.adapter.rooms.has(`device:${device}`)) calls.deviceGone(device);
       const left = calls.dropSocket(socket.id);

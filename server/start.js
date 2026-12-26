@@ -2,7 +2,9 @@ const { startServer } = require('./index');
 const { MONGODB_URI } = require('./paths');
 const { PORT } = require('../shared/constants');
 const { turnMode } = require('./turn');
+const { createPush } = require('./push');
 
+const push = createPush({ serviceAccount: process.env.FIREBASE_SERVICE_ACCOUNT });
 const port = process.env.PORT ? Number(process.env.PORT) : PORT;
 const host = process.env.HOST || '0.0.0.0';
 
@@ -11,11 +13,12 @@ if (!MONGODB_URI) {
   process.exit(1);
 }
 
-startServer(MONGODB_URI, { port, host })
+startServer(MONGODB_URI, { port, host, push })
   .then(() => {
     console.log(`Servidor Orbit rodando em http://${host}:${port}`);
     console.log('Banco de dados: MongoDB Atlas');
     console.log(`TURN: ${turnMode()}`);
+    console.log(`Avisos no celular: ${push.enabled ? 'ligados' : 'desligados'}`);
   })
   .catch((err) => {
     if (err.code === 'EADDRINUSE') {

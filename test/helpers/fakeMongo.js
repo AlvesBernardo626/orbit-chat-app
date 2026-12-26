@@ -53,6 +53,10 @@ class Collection {
       if (doc[key] === undefined || value > doc[key]) doc[key] = value;
     });
   }
+  async updateMany(query, { $set, ...rest }) {
+    if (Object.keys(rest).length) throw new Error('fakeMongo: updateMany só entende $set');
+    this.docs.filter((d) => matches(d, query)).forEach((d) => Object.assign(d, structuredClone($set)));
+  }
   async countDocuments(query) { return this.docs.filter((d) => matches(d, query)).length; }
   async deleteOne(query) {
     const i = this.docs.findIndex((d) => matches(d, query));

@@ -93,6 +93,7 @@ async function createDb(mongoUri) {
     groups.createIndex({ id: 1 }, { unique: true }),
     groups.createIndex({ members: 1 }),
     sessions.createIndex({ tokenHash: 1 }, { unique: true }),
+    sessions.createIndex({ userId: 1 }),
     sessions.createIndex({ lastUsedAt: 1 }, { expireAfterSeconds: SESSION_IDLE_MS / 1000 }),
     fileDocs.createIndex({ 'metadata.fileId': 1 }, { unique: true }),
   ]);
@@ -212,6 +213,23 @@ async function createDb(mongoUri) {
 
   async function deleteSession(token) {
     if (typeof token === 'string') await sessions.deleteOne({ tokenHash: hashToken(token) });
+  }
+
+  // How to alert the phone of a session. Kept in the session itself, so
+  // whatever ends the login ends the alerts too.
+  async function setPushId(tokenHash, pushId) {
+    if (pushId) await forgetPushIds([pushId]); // the same phone, under another login
+    await sessions.updateOne({ tokenHash }, { $set: { pushId } });
+  }
+
+  async function pushIds(userId) {
+    const oldest = new Date(Date.now() - SESSION_IDLE_MS);
+    const found = await sessions.find({ userId, pushId: { $ne: null }, lastUsedAt: { $gt: oldest } }, NO_ID).toArray();
+    return found.map((session) => ({ device: session.tokenHash, pushId: session.pushId }));
+  }
+
+  async function forgetPushIds(ids) {
+    await sessions.updateMany({ pushId: { $in: ids } }, { $set: { pushId: null } });
   }
 
   async function getUserById(id) {
@@ -615,6 +633,9 @@ async function createDb(mongoUri) {
     getUserBySession,
     sessionId,
     deleteSession,
+    setPushId,
+    pushIds,
+    forgetPushIds,
     getUserById,
     getUserByUsernameTag,
     updateUserProfile,

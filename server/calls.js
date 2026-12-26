@@ -57,6 +57,12 @@ function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 })
   return {
     busy: (userId) => direct.has(userId) || !!groupOf(userId),
 
+    /** Whether that call, 1:1 or in a group, is on this device. */
+    isOn(userId, device) {
+      const call = direct.get(userId);
+      return (!!call && sides(call, userId)[0].device === device) || groupOf(userId)?.device === device;
+    },
+
     /** Whether the two are in a 1:1 call, ringing included. */
     together(userId, otherId) {
       const call = direct.get(userId);

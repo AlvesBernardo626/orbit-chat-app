@@ -13,10 +13,10 @@ function freePort() {
 }
 
 let counter = 0;
-async function startTestServer() {
+async function startTestServer(options = {}) {
   const uri = `fake://${++counter}`;
   const port = await freePort();
-  await startServer(uri, { port });
+  await startServer(uri, { port, ...options });
   return { uri, url: `http://127.0.0.1:${port}`, collection: (name) => fakeMongo.collection(uri, name) };
 }
 
@@ -52,4 +52,26 @@ function record(socket) {
   };
 }
 
-module.exports = { startTestServer, connect, call, register, befriend, pause, record };
+/** Stands in for server/push.js: keeps what would go to Google.
+ * `gone`: ids of phones without the app. */
+function fakePush() {
+  const sent = [];
+  const gone = new Set();
+  return {
+    enabled: true,
+    gone,
+    failing: false,
+    async send(ids, data, options) {
+      if (this.failing) return { delivered: [], gone: [] };
+      ids.forEach((id) => sent.push({ id, data, ...options }));
+      return { delivered: ids.filter((id) => !gone.has(id)), gone: ids.filter((id) => gone.has(id)) };
+    },
+    /** What was sent since the last time, waiting a moment for late ones. */
+    async taken() {
+      await pause(80);
+      return sent.splice(0);
+    },
+  };
+}
+
+module.exports = { fakePush, startTestServer, connect, call, register, befriend, pause, record };
