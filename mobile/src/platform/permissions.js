@@ -27,7 +27,7 @@ export async function askNotificationsOnce(prefs) {
   await askPermission({
     permission: PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
     title: 'Notificações',
-    text: 'O Orbit mostra a chamada em andamento nas notificações, com botões para silenciar e sair.',
+    text: 'O Orbit avisa quando alguém liga ou escreve, mesmo com o app fechado.',
   });
 }
 

@@ -9,7 +9,7 @@ import com.orbit.chat.mobile.R
 
 /** One notification for each conversation with something new. */
 object MessageAlerts {
-  private const val CHANNEL = "messages"
+  const val CHANNEL = "messages"
   private const val ID = 73
   private const val QUIET_MS = 60_000L // a busy group would beep without end
 
@@ -20,9 +20,7 @@ object MessageAlerts {
     val now = System.currentTimeMillis()
     val quiet = now - sounds.getLong(tag, 0) in 0 until QUIET_MS
     if (!quiet) sounds.edit().putLong(tag, now).apply()
-    notifications(context).createNotificationChannel(
-      NotificationChannel(CHANNEL, "Mensagens", NotificationManager.IMPORTANCE_HIGH),
-    )
+    createChannel(context)
     notifications(context).notify(
       tag, ID,
       NotificationCompat.Builder(context, CHANNEL)
@@ -44,6 +42,15 @@ object MessageAlerts {
     all.activeNotifications.filter { it.id == ID }.forEach { all.cancel(it.tag, ID) }
     context.getSharedPreferences("messageSounds", Context.MODE_PRIVATE).edit().clear().apply()
   }
+
+  fun allowed(context: Context): Boolean {
+    createChannel(context)
+    return notifications(context).getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE
+  }
+
+  private fun createChannel(context: Context) = notifications(context).createNotificationChannel(
+    NotificationChannel(CHANNEL, "Mensagens", NotificationManager.IMPORTANCE_HIGH),
+  )
 
   private fun notifications(context: Context) = context.getSystemService(NotificationManager::class.java)
 }

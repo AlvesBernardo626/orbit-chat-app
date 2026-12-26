@@ -11,6 +11,7 @@ import { IncomingCall } from './components/IncomingCall';
 import { OpenedFromAlert } from './components/OpenedFromAlert';
 import { askNotificationsOnce } from './platform/permissions';
 import { AddFriendScreen } from './screens/AddFriendScreen';
+import { AlertsScreen } from './screens/AlertsScreen';
 import { CallScreen } from './screens/CallScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import { ColorScreen } from './screens/ColorScreen';
@@ -102,6 +103,7 @@ function Screens({ container, onChange, onReady }) {
         <Stack.Screen name="NovoGrupo" component={NewGroupScreen} />
         <Stack.Screen name="Grupo" component={GroupScreen} />
         <Stack.Screen name="EditarPerfil" component={EditProfileScreen} />
+        <Stack.Screen name="ReceberChamadas" component={AlertsScreen} />
         <Stack.Screen name="Cor" component={ColorScreen} />
         <Stack.Screen name="NovoCodigo" component={NewCodeScreen} />
         {__DEV__ && <Stack.Screen name="Diagnostico" component={DiagnosticsScreen} options={{ headerShown: true, title: 'Diagnóstico' }} />}

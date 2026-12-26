@@ -37,7 +37,7 @@ object IncomingCalls {
   /** The app, while it is the one ringing. */
   interface App { fun onDecline() }
 
-  private const val CHANNEL = "incoming"
+  const val CHANNEL = "incoming"
   private const val ID = 72
   private const val RING_MS = 45_000L // as long as callers wait
 
@@ -141,11 +141,11 @@ object IncomingCalls {
 
   private fun notifications(context: Context) = context.getSystemService(NotificationManager::class.java)
 
-  /** Whether a notification of a call would be seen. */
+  /** Whether a notification of a call would be seen, over what is open. */
   fun allowed(context: Context): Boolean {
     createChannel(context)
     return NotificationManagerCompat.from(context).areNotificationsEnabled() &&
-      notifications(context).getNotificationChannel(CHANNEL).importance != NotificationManager.IMPORTANCE_NONE
+      notifications(context).getNotificationChannel(CHANNEL).importance >= NotificationManager.IMPORTANCE_HIGH
   }
 
   private fun createChannel(context: Context) = notifications(context).createNotificationChannel(

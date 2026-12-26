@@ -145,6 +145,9 @@ export function createAlertStore({ emit, native, calls, session, appState, notif
     shown: () => set({ show: null }),
     /** Nothing but the call can be seen anymore. */
     covered() { if (overLock) native.callOverLock(true); },
+    /** See screens/AlertsScreen.js. */
+    getMissing: () => native.getMissing(),
+    openSetting: (name) => native.openSetting(name),
     askUnlock: () => native.askUnlock(),
   };
 }

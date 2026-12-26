@@ -28,7 +28,7 @@ function fakeStore(initial, actions) {
 }
 
 /** Everything a screen needs, with invented people and conversations. */
-export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given, call = {}, alert = {} } = {}) {
+export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given, call = {}, alert = {}, missing = [] } = {}) {
   const api = createFakeApi();
   const listeners = {};
   api.socket.on = (event, handler) => { listeners[event] = handler; };
@@ -50,6 +50,7 @@ export function createFakeApp({ friends = [], groups = [], incoming = [], outgoi
   });
   const alerts = fakeStore({ locked: false, answering: false, show: null, ...alert }, {
     ...Object.fromEntries(['covered', 'askUnlock'].map((name) => [name, jest.fn()])),
+    getMissing: jest.fn(async () => missing), openSetting: jest.fn(),
     shown: jest.fn(() => alerts.set({ ...alerts.get(), show: null })),
   });
   const session = { getToken: () => 'token', logout: jest.fn(), createRecoveryCode: jest.fn(async () => {}) };

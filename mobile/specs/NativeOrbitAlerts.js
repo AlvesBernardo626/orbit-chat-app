@@ -27,6 +27,12 @@ export interface Spec extends TurboModule {
   +askUnlock: () => void;
   /** Whether the app may be seen with the phone locked. */
   +callOverLock: (on: boolean) => void;
+  /** What this phone lacks to be told of calls: 'google' (Google Play, or a
+   * build without Firebase), 'notifications', 'calls' and 'messages' (each
+   * kind of notification), 'fullScreen' (over the lock) and 'battery'. */
+  +getMissing: () => Promise<Array<string>>;
+  /** Opens the page of the phone's settings for one of those. */
+  +openSetting: (name: string) => void;
   /** Takes away the notifications of messages. */
   +clearMessages: () => void;
 }

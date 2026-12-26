@@ -211,7 +211,7 @@ test('the reason for notifications is shown once, and refusing blocks nothing', 
   await askNotificationsOnce(prefs);
   await askNotificationsOnce(prefs);
   expect(alert).toHaveBeenCalledTimes(1);
-  expect(alert.mock.calls[0][1]).toBe('O Orbit mostra a chamada em andamento nas notificações, com botões para silenciar e sair.');
+  expect(alert.mock.calls[0][1]).toBe('O Orbit avisa quando alguém liga ou escreve, mesmo com o app fechado.');
   expect(request).toHaveBeenCalledWith('android.permission.POST_NOTIFICATIONS');
 
   version.mockReturnValue(30); // older versions do not ask
