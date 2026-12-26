@@ -200,17 +200,16 @@ async function allowCapture(withAnswer) {
 }
 
 const QUALITIES = ['smooth', 'sharp', 'light'];
-const [FIRST_ROW_DP, ROW_DP] = [75, 52]; // where the choices are, in mobile/src/components/Sheet.js
+const [LAST_ROW_DP, ROW_DP] = [53, 52]; // where the choices are from the bottom up, in mobile/src/components/Sheet.js
 
 /** Shares the phone's screen from the call screen, with a quality. */
 async function shareFromPhone(quality, { withAnswer } = {}) {
   await tapInCall('share');
   await sleep(900);
-  const sheet = await findColor(0x1f1d2a); // colors.raised
   const marked = await findColor(0xa78bfa, { lower: true }); // the check beside the usual one
   if (!marked.count) throw new Error('a escolha da qualidade não abriu no celular');
   const density = Number((await shell('wm density')).match(/(\d+)\s*$/)[1]) / 160;
-  const usual = Math.round(((marked.y - sheet.top) / density - FIRST_ROW_DP) / ROW_DP);
+  const usual = QUALITIES.length - 1 - Math.round(((marked.height - marked.y) / density - LAST_ROW_DP) / ROW_DP);
   const rows = QUALITIES.indexOf(quality) - usual;
   await shell(`input tap ${marked.width >> 1} ${Math.round(marked.y + rows * ROW_DP * density)}`);
   await allowCapture(withAnswer);
