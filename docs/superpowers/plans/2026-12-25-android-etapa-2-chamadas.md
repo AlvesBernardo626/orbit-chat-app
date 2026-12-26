@@ -393,9 +393,9 @@ precisam do servidor real com a parte nova, então ficam depois da publicação.
 
 | Prova em dados móveis | Resultado |
 |---|---|
-| 15 minutos com a tela apagada | |
-| Wi-Fi para dados e de volta, tendo ligado e tendo atendido: volta em até 30 s | |
-| Mesma conta no PC e no celular: tocam os dois, um atende, o outro para | |
+| 15 minutos com a tela apagada | NÃO PROVADO: o celular do dono está sem dados móveis |
+| Wi-Fi para dados e de volta, tendo ligado e tendo atendido: volta em até 30 s | NÃO PROVADO: sem dados móveis |
+| Mesma conta no PC e no celular: tocam os dois, um atende, o outro para | OK com o servidor local (`npm run test:phone`); com o real, não provado |
 
 ## O que é preciso do dono
 
