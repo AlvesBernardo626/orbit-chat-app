@@ -3,7 +3,8 @@
 // session, so it runs by hand (npm run test:calls) rather than in CI.
 //
 //   npm run test:calls -- devices      only the account open in two places
-//   ORBIT_OLD_APP=<Orbit.exe>          a published version in some windows
+//   npm run test:calls -- together     only the screens shared at once
+//   ORBIT_OLD_APP=<exe or folder>      another version in some windows
 const assert = require('node:assert/strict');
 
 const PORT = 4732; // the only local port the app's content policy allows
@@ -110,6 +111,61 @@ async function groupOfThree(a, b, c, group) {
   await b.until(`many.state === 'idle'`, 'para de tocar quando a chamada esvazia');
 }
 
+/** Both start at once, over and over: their offers cross on the way. */
+async function sharingTogether(a, b, biaUser) {
+  await a.run(`one.startCall(${JSON.stringify(biaUser)})`);
+  await b.until(`one.state === 'ringing'`, 'toca para transmitir juntos');
+  await b.run('one.acceptIncoming()');
+  await a.until(`one.pc && one.pc.connectionState === 'connected'`, 'conecta para transmitir juntos');
+  for (const [window, withSound] of [[a, true], [b, false]]) {
+    await window.run(`one.platform.captureScreen = async () => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
+      const paint = canvas.getContext('2d');
+      const timer = setInterval(() => { paint.fillStyle = \`hsl(\${Math.random() * 360} 90% 50%)\`; paint.fillRect(0, 0, 320, 180); }, 50);
+      const stream = canvas.captureStream(20);
+      if (${withSound}) {
+        const audio = new AudioContext();
+        const [tone, out] = [audio.createOscillator(), audio.createMediaStreamDestination()];
+        tone.connect(out);
+        tone.start();
+        stream.addTrack(out.stream.getAudioTracks()[0]);
+      }
+      stream.getVideoTracks()[0].addEventListener('ended', () => clearInterval(timer));
+      return stream;
+    };
+    // As slow as between two homes, so the offers do cross.
+    window.crossed = 0;
+    const { emit } = one.platform;
+    one.platform.emit = async (event, data) => {
+      if (event === 'call:offer' || event === 'call:answer') await new Promise((resolve) => setTimeout(resolve, 200));
+      return emit(event, data);
+    };
+    one.platform.socket.on('call:offer', () => { if (one.pc.signalingState !== 'stable') window.crossed += 1; });
+    1`);
+  }
+  for (let i = 1; i <= 5; i++) {
+    await Promise.all([a, b].map((window) => window.run('one.toggleScreenShare()')));
+    for (const [window, name] of [[a, 'ana'], [b, 'bia']]) {
+      await window.until(`one.remoteSharing && one.pc.signalingState === 'stable' && one.remoteScreenStream?.getVideoTracks().length === 1 && flows(one.pc, 'video')`, `${name} vê a tela do outro (${i})`);
+    }
+    await b.until(`(async () => {
+      const [sound] = one.remoteScreenStream.getAudioTracks();
+      const receiver = sound && one.pc.getReceivers().find((r) => r.track === sound);
+      if (!receiver) return false;
+      const bytes = async () => [...(await receiver.getStats()).values()].find((x) => x.type === 'inbound-rtp')?.bytesReceived || 0;
+      const before = await bytes();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return (await bytes()) > before;
+    })()`, `bia ouve o som da tela (${i})`);
+    await Promise.all([a, b].map((window) => window.run('one.toggleScreenShare()')));
+    for (const window of [a, b]) await window.until(`!one.remoteSharing && one.pc.signalingState === 'stable'`, `param juntos (${i})`);
+  }
+  await b.until(`flows(one.pc, 'audio')`, 'a voz continua');
+  const crossed = await a.run('window.crossed') + await b.run('window.crossed');
+  assert.ok(crossed >= 5, `as ofertas precisam se cruzar para o teste valer: ${crossed}`);
+  await a.run('one.endCall()');
+}
+
 /** `a` and `a2` are the same person. `a2` and `b` may be an older version. */
 async function twoDevices({ a, a2, b, c }, [ana, bia], group) {
   const callAna = `one.startCall(${JSON.stringify(ana.user)})`;
@@ -167,13 +223,18 @@ async function main() {
   const tokens = [...users.map((u) => u.token), anaAgain];
   const start = (index, app) => openWindow(index, tokens[index], exposeCalls, app);
   const only = process.argv[2];
-  if (only !== 'devices') {
+  if (!only || only === 'together') {
+    const [a, b] = await Promise.all([start(0), start(1, OLD_APP)]);
+    await sharingTogether(a, b, users[1].user);
+    await closeAll();
+  }
+  if (!only || only === 'calls') {
     const [a, b, c] = await Promise.all([start(0), start(1), start(2)]);
     await oneToOne(a, b, users[1].user);
     await groupOfThree(a, await start(1), c, group);
     await closeAll();
   }
-  if (only !== 'calls') {
+  if (!only || only === 'devices') {
     const [a, b, c, a2] = await Promise.all([start(0), start(1, OLD_APP), start(2), start(3, OLD_APP)]);
     await twoDevices({ a, a2, b, c }, users, group);
   }

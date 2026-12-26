@@ -24,14 +24,18 @@ function createWindows(prefix, names) {
     throw new Error('a janela não abriu');
   }
 
-  /** app: a packaged Orbit.exe to open instead of this source. */
+  /** app: a packaged Orbit.exe, or the folder of another version's source,
+   * to open instead of this source. */
   async function openWindow(index, token, setup, app) {
     fs.mkdirSync(profileDir(index), { recursive: true });
     fs.writeFileSync(path.join(profileDir(index), 'session.json'), JSON.stringify({ token }));
     const port = 9380 + index;
-    const proc = spawn(app || require('electron'), [
-      ...(app ? [] : [ROOT]), `--profile=${profileName(index)}`, `--remote-debugging-port=${port}`,
+    const packaged = app && app.endsWith('.exe');
+    const proc = spawn(packaged ? app : require('electron'), [
+      ...(packaged ? [] : [app || ROOT]), `--profile=${profileName(index)}`, `--remote-debugging-port=${port}`,
       '--use-fake-device-for-media-stream', '--mute-audio',
+      // The windows cover each other, and Chrome slows down what nobody sees.
+      '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling',
     ], { stdio: 'ignore' });
     processes.push(proc);
 

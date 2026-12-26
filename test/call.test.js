@@ -1,6 +1,6 @@
 const { test, before, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPlatforms, settle, FakeStream, FakeTrack } = require('./helpers/fakeRtc');
+const { createPlatforms, settle, agree, FakeStream, FakeTrack } = require('./helpers/fakeRtc');
 
 let CallManager;
 before(async () => { ({ CallManager } = await import('../shared/client/call.js')); });
@@ -283,4 +283,82 @@ test('a call that is answered but never connects ends by itself', async (t) => {
   assert.equal(bia.call.state, 'idle');
   assert.ok(mic.stopped);
   assert.deepEqual(bia.sent.at(-1), { event: 'call:end', payload: { to: 'ana' } });
+});
+
+/** ana shares with sound and bia without, at the same moment. */
+async function shareTogether({ ana, bia }) {
+  bia.nextScreen = async () => new FakeStream([new FakeTrack('video')]);
+  await Promise.all([ana.call.toggleScreenShare(), bia.call.toggleScreenShare()]);
+  await settle();
+}
+
+test('two people who start sharing together see and hear each other', async () => {
+  const { ana, bia } = await connected();
+  await shareTogether({ ana, bia });
+  assert.ok(agree(ana.connections[0], bia.connections[0]));
+  assert.deepEqual([ana, bia].map(({ call }) => call.remoteScreenStream.getTracks().map((t) => t.kind).sort()), [['video'], ['audio', 'video']]);
+  assert.deepEqual([ana.voices.length, bia.voices.length], [1, 1]);
+  await Promise.all([ana.call.toggleScreenShare(), bia.call.toggleScreenShare()]);
+  await settle();
+  assert.ok(agree(ana.connections[0], bia.connections[0]));
+});
+
+test('an offer that never reached the other side does not block theirs', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { ana, bia } = await connected();
+  const { emit } = ana.platform;
+  ana.platform.emit = async (event, payload) => (event === 'call:offer' ? { ok: true } : emit(event, payload));
+  await ana.call.toggleScreenShare();
+  await settle();
+  ana.platform.emit = emit;
+  t.mock.timers.tick(6000);
+  await bia.call.toggleScreenShare();
+  await settle();
+  assert.equal(ana.call.remoteScreenStream.getVideoTracks().length, 1);
+  assert.ok(agree(ana.connections[0], bia.connections[0]));
+});
+
+test('deafening and phone calls silence the shared screen too', async () => {
+  const { ana, bia } = await connected();
+  const heard = [];
+  bia.platform.onScreenSound = (userId, track) => heard.push([userId, track.kind]);
+  await ana.call.toggleScreenShare();
+  await settle();
+  const [sound] = bia.call.remoteScreenStream.getAudioTracks();
+  assert.deepEqual(heard, [['ana', 'audio']]);
+  const steps = [() => {}, () => bia.call.toggleDeafen(), () => bia.call.toggleDeafen(), () => bia.call.setHeld(true), () => bia.call.setHeld(false)];
+  assert.deepEqual(steps.map((step) => { step(); return sound.enabled; }), [true, false, true, false, true]);
+});
+
+test('a screen that starts while deafened is silent', async () => {
+  const { ana, bia } = await connected();
+  bia.call.toggleDeafen();
+  await ana.call.toggleScreenShare();
+  await settle();
+  assert.equal(bia.call.remoteScreenStream.getAudioTracks()[0].enabled, false);
+});
+
+test('a share the system ends is told once, and the call goes on', async () => {
+  const { ana, bia } = await connected();
+  let told = 0;
+  ana.platform.onShareEnded = () => { told += 1; };
+  await ana.call.toggleScreenShare();
+  await settle();
+  ana.call.localScreenStream.getVideoTracks()[0].onended();
+  await settle();
+  assert.deepEqual([told, ana.call.sharingLocal, bia.call.remoteSharing, ana.call.state], [1, false, false, 'connected']);
+  await ana.call.toggleScreenShare();
+  await ana.call.toggleScreenShare();
+  assert.equal(told, 1);
+});
+
+test('asking twice while the screen is being chosen captures once', async () => {
+  const { ana } = await connected();
+  const asked = [];
+  ana.nextScreen = () => new Promise((resolve) => { asked.push(resolve); });
+  ana.call.toggleScreenShare();
+  ana.call.toggleScreenShare();
+  asked.forEach((choose) => choose(new FakeStream([new FakeTrack('video')])));
+  await settle();
+  assert.deepEqual([asked.length, ana.call.sharingLocal], [1, true]);
 });

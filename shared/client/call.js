@@ -1,4 +1,5 @@
 import { callProblem } from './callProblem.js';
+import { createNegotiation } from './negotiation.js';
 import { watchPeer } from './peerWatch.js';
 
 const NO_ANSWER_MS = 45000;
@@ -32,7 +33,7 @@ class CallManager {
     this._voice = null;
     this._localSpeakingTracker = null;
     this._remoteSpeakingTracker = null;
-    this._iceQueue = [];
+    this._negotiation = null;
     this._isCaller = false;
     this._answering = false;
     this._callNumber = 0; // goes up when a call ends, for what was still being waited for
@@ -130,7 +131,7 @@ class CallManager {
     if (this.held === held) return;
     this.held = held;
     this._applyMic();
-    if (this._voice) this._voice.setMuted(this._silent());
+    this._applySound();
     this._notify();
   }
 
@@ -143,7 +144,7 @@ class CallManager {
 
   toggleDeafen() {
     this.deafened = !this.deafened;
-    if (this._voice) this._voice.setMuted(this._silent());
+    this._applySound();
 
     // Deafening also mutes the mic (like Discord) — and un-deafening
     // restores whatever mute state the mic had right before, instead of
@@ -158,6 +159,15 @@ class CallManager {
 
   _silent() { return this.deafened || this.held; }
 
+  _applySound() {
+    if (this._voice) this._voice.setMuted(this._silent());
+    this._applyScreenSound();
+  }
+
+  _applyScreenSound() {
+    if (this.remoteScreenStream) this.remoteScreenStream.getAudioTracks().forEach((track) => { track.enabled = !this._silent(); });
+  }
+
   /** Makes the mic match what was chosen, and tells the other side. */
   _applyMic() {
     if (!this.localStream) return;
@@ -170,11 +180,14 @@ class CallManager {
     if (this.state !== 'connected') return;
     if (this.sharingLocal) {
       this._stopScreenShareLocal();
-      await this._renegotiate();
-      this.platform.emit('screenshare:state', { to: this.peer.id, sharing: false }).catch(() => {});
       this._notify();
+      this.platform.emit('screenshare:state', { to: this.peer.id, sharing: false }).catch(() => {});
+      await this._renegotiate().catch(() => {});
       return;
     }
+    const call = this._callNumber;
+    if (this._choosingScreenIn === call) return;
+    this._choosingScreenIn = call;
     try {
       const { pc } = this;
       const stream = await this.platform.captureScreen();
@@ -189,15 +202,20 @@ class CallManager {
       this._screenSender = this.pc.addTrack(track, stream);
       const audioTrack = stream.getAudioTracks()[0];
       if (audioTrack) this._screenAudioSender = this.pc.addTrack(audioTrack, stream);
-      await this.platform.tuneShare(this._screenSender, this._screenAudioSender, 1);
       track.onended = () => {
-        if (this.sharingLocal) this.toggleScreenShare();
+        if (this.localScreenStream !== stream) return;
+        this.toggleScreenShare();
+        this.platform.onShareEnded?.();
       };
+      await this.platform.tuneShare(this._screenSender, this._screenAudioSender, 1);
+      if (this.localScreenStream !== stream) return; // already over
       await this._renegotiate();
       this.platform.emit('screenshare:state', { to: this.peer.id, sharing: true }).catch(() => {});
       this._notify();
     } catch (err) {
       if (err.name !== 'NotAllowedError') this.platform.toast('Não foi possível compartilhar a tela. Tente sem o som do computador.', 'err');
+    } finally {
+      if (this._choosingScreenIn === call) this._choosingScreenIn = null;
     }
   }
 
@@ -265,7 +283,7 @@ class CallManager {
     try {
       this._ensurePeerConnection();
       await this._ensureLocalAudio();
-      await this._createAndSendOffer();
+      await this._negotiation.offer();
     } catch (err) {
       if (call !== this._callNumber) return;
       this.platform.toast(callProblem(err, 'Falha ao conectar a chamada'), 'err');
@@ -295,28 +313,18 @@ class CallManager {
         return;
       }
     }
-    await this.pc.setRemoteDescription(new this.platform.rtc.RTCSessionDescription(sdp));
-    await this._flushIceQueue();
-    const answer = await this.pc.createAnswer();
-    await this.pc.setLocalDescription(answer);
-    await this.platform.emit('call:answer', { to: from, sdp: this.pc.localDescription }).catch(() => {});
+    await this._negotiation.receiveOffer(sdp).catch(() => {});
     this._notify();
   }
 
-  async _onAnswer({ from, sdp }) {
+  _onAnswer({ from, sdp }) {
     if (!this.pc || !this.peer || this.peer.id !== from) return;
-    if (this.pc.signalingState !== 'have-local-offer') return; // answers an offer already replaced
-    await this.pc.setRemoteDescription(new this.platform.rtc.RTCSessionDescription(sdp));
-    await this._flushIceQueue();
+    this._negotiation.receiveAnswer(sdp).catch(() => {});
   }
 
-  async _onIceCandidate({ from, candidate }) {
-    if (!this.peer || this.peer.id !== from || !candidate) return;
-    if (this.pc && this.pc.remoteDescription) {
-      try { await this.pc.addIceCandidate(candidate); } catch { /* ignore */ }
-    } else {
-      this._iceQueue.push(candidate);
-    }
+  _onIceCandidate({ from, candidate }) {
+    if (!this.pc || !this.peer || this.peer.id !== from || !candidate) return;
+    this._negotiation.addCandidate(candidate);
   }
 
   _onRemoteEnd({ from }) {
@@ -368,6 +376,8 @@ class CallManager {
         } else {
           if (!this.remoteScreenStream) this.remoteScreenStream = new this.platform.rtc.MediaStream();
           this.remoteScreenStream.addTrack(event.track);
+          this._applyScreenSound();
+          this.platform.onScreenSound?.(this.peer.id, event.track);
         }
       } else if (event.track.kind === 'video') {
         if (!this.remoteScreenStream) this.remoteScreenStream = new this.platform.rtc.MediaStream();
@@ -382,7 +392,13 @@ class CallManager {
       }
     };
     this.pc = pc;
-    this._iceQueue = [];
+    const to = this.peer.id;
+    this._negotiation = createNegotiation(pc, {
+      insists: () => this._isCaller,
+      toDescription: (sdp) => new this.platform.rtc.RTCSessionDescription(sdp),
+      sendOffer: (sdp) => this.platform.emit('call:offer', { to, sdp }),
+      sendAnswer: (sdp) => this.platform.emit('call:answer', { to, sdp }),
+    });
     this._stopWatching = watchPeer(pc, {
       onTrouble: () => this.platform.toast('Conexão da chamada instável. Reconectando...', 'err'),
       onRestart: () => this._restartIce(),
@@ -400,7 +416,7 @@ class CallManager {
   _restartIce() {
     if (!this._isCaller || !this.pc || !this.platform.socket.connected) return;
     this.pc.restartIce();
-    this._createAndSendOffer().catch(() => {});
+    this._negotiation.offer().catch(() => {});
   }
 
   async _ensureLocalAudio() {
@@ -418,23 +434,9 @@ class CallManager {
     this._localSpeakingTracker = this.platform.trackSpeaking(stream, () => this._micSender?.getStats());
   }
 
-  async _createAndSendOffer() {
-    const offer = await this.pc.createOffer();
-    await this.pc.setLocalDescription(offer);
-    await this.platform.emit('call:offer', { to: this.peer.id, sdp: this.pc.localDescription });
-  }
-
   async _renegotiate() {
     if (!this.pc || !this.peer) return;
-    await this._createAndSendOffer();
-  }
-
-  async _flushIceQueue() {
-    const queue = this._iceQueue;
-    this._iceQueue = [];
-    for (const candidate of queue) {
-      try { await this.pc.addIceCandidate(candidate); } catch { /* ignore */ }
-    }
+    await this._negotiation.offer();
   }
 
   _cleanupLocal() {
@@ -464,7 +466,7 @@ class CallManager {
     this._micMutedBeforeDeafen = false;
     this.deafened = false;
     this.remoteMicMuted = false;
-    this._iceQueue = [];
+    this._negotiation = null;
   }
 
   _forgetCall() {

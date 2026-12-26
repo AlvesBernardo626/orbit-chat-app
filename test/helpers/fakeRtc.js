@@ -26,6 +26,13 @@ class FakePeerConnection extends EventTarget {
     this.senders = [];
     this.candidates = [];
     this.received = new Set();
+    this.sections = { audio: 0, video: 0 }; // places both sides agreed on
+    this.offered = null;
+  }
+
+  _places() {
+    const count = (kind) => Math.max(this.sections[kind], this.senders.filter((s) => s.track.kind === kind).length);
+    return { audio: count('audio'), video: count('video') };
   }
 
   addTrack(track) {
@@ -36,17 +43,29 @@ class FakePeerConnection extends EventTarget {
 
   removeTrack(sender) { this.senders = this.senders.filter((s) => s !== sender); }
   restartIce() {}
-  async createOffer() { return { type: 'offer', tracks: this.senders.map((s) => s.track) }; }
-  async createAnswer() { return { type: 'answer', tracks: this.senders.map((s) => s.track) }; }
+  async createOffer() { return { type: 'offer', tracks: this.senders.map((s) => s.track), sections: this._places() }; }
+
+  // An answer has no more places than the offer did.
+  async createAnswer() {
+    const left = { audio: Infinity, video: Infinity, ...this.offered };
+    return { type: 'answer', tracks: this.senders.map((s) => s.track).filter((track) => left[track.kind]-- > 0) };
+  }
 
   async setLocalDescription(description) {
+    if (description.type === 'offer' && this.signalingState === 'have-remote-offer') throw new Error('InvalidStateError');
+    if (description.type === 'offer') this.offered = description.sections;
+    else this.sections = this.offered || this._places();
     this.localDescription = description;
     this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable';
     this.onicecandidate({ candidate: { from: description.type } });
     this._connect();
   }
 
+  // An offer over our own undoes ours, as Chrome does.
   async setRemoteDescription(description) {
+    if (description.type === 'answer' && this.signalingState !== 'have-local-offer') throw new Error('InvalidStateError');
+    if (description.type === 'offer') this.offered = description.sections;
+    else this.sections = this.offered;
     this.remoteDescription = description;
     this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable';
     for (const track of description.tracks) {
@@ -165,4 +184,12 @@ async function settle() {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-module.exports = { createPlatforms, settle, FakeStream, FakeTrack };
+/** Whether what one side sends is exactly what the other expects. */
+function agree(one, other) {
+  const ids = (description) => description.tracks.map((track) => track.id);
+  const same = (sent, expected) => JSON.stringify(ids(sent)) === JSON.stringify(ids(expected));
+  return one.signalingState === 'stable' && other.signalingState === 'stable'
+    && same(one.localDescription, other.remoteDescription) && same(other.localDescription, one.remoteDescription);
+}
+
+module.exports = { createPlatforms, settle, agree, FakeStream, FakeTrack };

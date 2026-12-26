@@ -1,6 +1,6 @@
 const { test, before, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPlatforms, settle, FakeStream, FakeTrack } = require('./helpers/fakeRtc');
+const { createPlatforms, settle, agree, FakeStream, FakeTrack } = require('./helpers/fakeRtc');
 
 let GroupCallManager;
 before(async () => { ({ GroupCallManager } = await import('../shared/client/groupCall.js')); });
@@ -185,4 +185,53 @@ test('a group call stops ringing after 55 seconds', () => {
     mock.timers.tick(1);
     assert.equal(ana.call.state, 'idle');
   } finally { mock.timers.reset(); }
+});
+
+test('people of a group who start sharing together see and hear each other', async () => {
+  const { ana, bia, caio } = await connected();
+  bia.nextScreen = async () => new FakeStream([new FakeTrack('video')]);
+  await Promise.all([ana, bia, caio].map(({ call }) => call.toggleScreenShare()));
+  await settle();
+  const link = (one, other) => one.call.peers.get(other.call === ana.call ? 'ana' : other.call === bia.call ? 'bia' : 'caio').pc;
+  for (const [one, other] of [[ana, bia], [bia, caio], [ana, caio]]) assert.ok(agree(link(one, other), link(other, one)));
+  const kinds = (person, id) => person.call.peers.get(id).remoteScreenStream.getTracks().map((t) => t.kind).sort();
+  assert.deepEqual([kinds(bia, 'ana'), kinds(ana, 'bia'), kinds(bia, 'caio')], [['audio', 'video'], ['video'], ['audio', 'video']]);
+});
+
+test('deafening and phone calls silence every shared screen', async () => {
+  const { ana, bia, caio } = await connected();
+  const heard = [];
+  caio.platform.onScreenSound = (userId) => heard.push(userId);
+  await ana.call.toggleScreenShare();
+  await bia.call.toggleScreenShare();
+  await settle();
+  const on = () => ['ana', 'bia'].map((id) => caio.call.peers.get(id).remoteScreenStream.getAudioTracks()[0].enabled);
+  assert.deepEqual([heard, on()], [['ana', 'bia'], [true, true]]);
+  caio.call.toggleDeafen();
+  assert.deepEqual(on(), [false, false]);
+  caio.call.toggleDeafen();
+  caio.call.setHeld(true);
+  assert.deepEqual(on(), [false, false]);
+});
+
+test('a share the system ends is told once, and the group call goes on', async () => {
+  const { ana, bia } = await connected();
+  let told = 0;
+  ana.platform.onShareEnded = () => { told += 1; };
+  await ana.call.toggleScreenShare();
+  await settle();
+  ana.call.localScreenStream.getVideoTracks()[0].onended();
+  await settle();
+  assert.deepEqual([told, ana.call.sharingLocal, bia.call.peers.get('ana').remoteSharing, ana.call.state], [1, false, false, 'connected']);
+});
+
+test('asking twice while the screen is being chosen captures once', async () => {
+  const { ana } = await connected();
+  const asked = [];
+  ana.nextScreen = () => new Promise((resolve) => { asked.push(resolve); });
+  ana.call.toggleScreenShare();
+  ana.call.toggleScreenShare();
+  asked.forEach((choose) => choose(new FakeStream([new FakeTrack('video')])));
+  await settle();
+  assert.deepEqual([asked.length, ana.call.sharingLocal], [1, true]);
 });
