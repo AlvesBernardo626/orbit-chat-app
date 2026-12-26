@@ -34,7 +34,7 @@ test('the phone button calls and opens the call screen', async () => {
   await open(ChatScreen, { params: { key: 'dm:bia' } });
   await screen.press('Ligar');
   expect(app.calls.callFriend).toHaveBeenCalledWith(bia);
-  expect(app.navigation.navigate).toHaveBeenCalledWith('Chamada');
+  expect(app.navigation.navigate).toHaveBeenCalledWith('Chamada', undefined, { pop: true });
   await screen.close();
 
   await open(PersonScreen, { params: { id: 'bia' } });
@@ -67,9 +67,9 @@ test('the call screen closes by itself when the call ends', async () => {
   expect(screen.text()).toContain('Chamando...');
   await screen.press('Sair da chamada');
   expect(app.calls.hangUp).toHaveBeenCalled();
-  expect(app.navigation.goBack).not.toHaveBeenCalled();
+  expect(app.navigation.dispatch).not.toHaveBeenCalled();
   await screen.act(() => app.callIs({ phase: 'idle', kind: null, entity: null, people: [] }));
-  expect(app.navigation.goBack).toHaveBeenCalledTimes(1);
+  expect(app.navigation.dispatch).toHaveBeenCalledTimes(1);
 });
 
 test('shows the time of the call, or that a phone call has it on hold', async () => {
@@ -84,7 +84,7 @@ test('a group with a call going on offers to join it', async () => {
   expect(screen.text()).toContain('Entrar 2');
   await screen.press('Entrar na chamada, 2 pessoas');
   expect(app.calls.callGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'g1' }));
-  expect(app.navigation.navigate).toHaveBeenCalledWith('Chamada');
+  expect(app.navigation.navigate).toHaveBeenCalledWith('Chamada', undefined, { pop: true });
   await screen.close();
 
   await open(ConversationsScreen, { groups: [{ ...group, activeCallMemberIds: ['bia'] }], call: { ...TALKING, entity: caio } });

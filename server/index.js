@@ -116,8 +116,6 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
   const notify = (userId, event, payload) => send(io, `user:${userId}`, event, payload);
   /** `device` is one login session of someone: see server/calls.js. */
   const notifyDevice = (device, event, payload) => send(io, `device:${device}`, event, payload);
-  const notifyOtherDevices = (userId, device, event, payload) => (
-    send(io.except(`device:${device}`), `user:${userId}`, event, payload));
 
   /** userId -> Set<socket.id> */
   const presence = new Map();
@@ -263,7 +261,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       });
     }
 
-    /** Tells this person's other devices, not the one that is asking. */
+    /** Tells this person everywhere else, even in the same app open twice. */
     function toOwnDevices(event, payload) {
       send(socket, `user:${currentUserId}`, event, payload);
     }
@@ -587,6 +585,8 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
     });
 
     // --- Calls: one at a time per account, on one of its devices ---
+    // Whoever lost the connection while the database was being read is not put
+    // in a call: 'disconnect' already went by, and nothing would take them out.
 
     /** Whether this device may start or join a call. Whatever it was in
      * before is over: apps only ask for this when they are free. */
@@ -606,7 +606,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
 
     // An empty list is what every version of the app takes as "stop ringing".
     function stopRingingElsewhere(groupId) {
-      notifyOtherDevices(currentUserId, device, 'call:group-roster', { groupId, participantIds: [] });
+      toOwnDevices('call:group-roster', { groupId, participantIds: [] });
     }
 
     // Group calls are a mesh: every participant connects to every other.
@@ -615,6 +615,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const group = await db.getGroupById(groupId);
       if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
       const [groupPayload, caller] = await Promise.all([publicGroup(group), db.getUserById(currentUserId)]);
+      if (!socket.connected) return;
       if (!makeRoom()) return ack({ error: 'in_call_elsewhere' });
       calls.join(groupId, currentUserId, device, socket.id);
       onlineGroupMembers(group, currentUserId).filter((id) => !calls.busy(id)).forEach((id) => {
@@ -631,6 +632,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       const group = await db.getGroupById(groupId);
       if (!group || !group.members.includes(currentUserId)) return ack({ error: 'not_member' });
       const members = new Map((await Promise.all(group.members.map((id) => db.getUserById(id)))).filter(Boolean).map((u) => [u.id, u]));
+      if (!socket.connected) return;
       if (!makeRoom()) return ack({ error: 'in_call_elsewhere' });
       const existing = activeCallMemberIds(groupId);
       calls.join(groupId, currentUserId, device, socket.id);
@@ -647,7 +649,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
       stopRingingElsewhere(groupId);
-      notifyOtherDevices(currentUserId, device, 'call:group-roster', { groupId, participantIds: activeCallMemberIds(groupId) });
+      toOwnDevices('call:group-roster', { groupId, participantIds: activeCallMemberIds(groupId) });
       ack({ ok: true });
     });
 
@@ -697,6 +699,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.areFriends(currentUserId, to))) return ack({ error: 'not_friends' });
       const caller = await db.getUserById(currentUserId);
+      if (!socket.connected) return;
       if (!makeRoom()) return ack({ error: 'in_call_elsewhere' });
       if (calls.busy(to)) return ack({ error: 'busy' });
       if (!presence.get(to)?.size) return ack({ error: 'offline' });
@@ -709,7 +712,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       const call = calls.answer(currentUserId, device, payload.to);
       if (!call) return ack({ error: 'call_ended' });
-      notifyOtherDevices(currentUserId, device, 'call:cancelled', { from: call.from.userId, reason: 'answered' });
+      toOwnDevices('call:cancelled', { from: call.from.userId, reason: 'answered' });
       notifyDevice(call.from.device, 'call:accepted', { ...payload, from: currentUserId });
       ack({ ok: true });
     });
@@ -738,7 +741,7 @@ async function startServer(mongoUri, { port = PORT, host = '127.0.0.1' } = {}) {
         const signal = { ...payload, from: currentUserId };
         if (from.userId !== currentUserId) {
           notifyDevice(from.device, event, signal);
-          if (!answered) notifyOtherDevices(currentUserId, device, 'call:cancelled', { from: from.userId, reason: 'declined' });
+          if (!answered) toOwnDevices('call:cancelled', { from: from.userId, reason: 'declined' });
         } else if (answered) {
           notifyDevice(to.device, 'call:end', signal); // even if cancelled: the answer was on its way
         } else {

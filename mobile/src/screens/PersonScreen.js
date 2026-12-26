@@ -8,6 +8,7 @@ import { PersonCard } from '../components/PersonCard';
 import { confirm } from '../components/confirm';
 import { useApp } from '../state/AppContext';
 import { REQUEST_ERRORS, relationWith } from '../state/friendship';
+import { openCall } from '../state/openCall';
 import { useStore } from '../state/useStore';
 import { useSubmit } from '../state/useSubmit';
 import { colors, fonts } from '../theme';
@@ -34,7 +35,7 @@ export function PersonScreen({ navigation, route }) {
   const answer = (accept) => account
     .respond(known.incoming.find((p) => p.id === id).friendshipId, accept)
     .catch(() => notify('Não foi possível responder ao pedido'));
-  const call = async () => { if (await calls.callFriend(person)) navigation.navigate('Chamada'); };
+  const call = async () => { if (await calls.callFriend(person)) openCall(navigation); };
   const remove = () => confirm({
     title: 'Remover amigo',
     text: `Remover ${person.username} dos seus amigos? Vocês deixam de poder trocar mensagens.`,

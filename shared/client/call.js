@@ -281,8 +281,9 @@ class CallManager {
     }
   }
 
+  /** Only once the person is in the call: an offer opens the microphone. */
   async _onOffer({ from, sdp }) {
-    if (!this.peer || this.peer.id !== from) return;
+    if (this.state !== 'connected' || this.peer.id !== from) return;
     const call = this._callNumber;
     const firstTime = !this.pc;
     if (firstTime) {
@@ -299,10 +300,6 @@ class CallManager {
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
     await this.platform.emit('call:answer', { to: from, sdp: this.pc.localDescription }).catch(() => {});
-    if (this.state !== 'connected') {
-      this.state = 'connected';
-      this.connectedAt = Date.now();
-    }
     this._notify();
   }
 

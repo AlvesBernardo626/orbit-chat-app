@@ -121,6 +121,15 @@ async function type(label, text) {
 /** Lets the phone reach this computer's server as its own localhost. */
 const openTunnel = () => adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`);
 
+/** Some phones restart adb as they lock, and the way to the server goes too. */
+async function reopenTunnel() {
+  for (let i = 0; i < 10; i++) {
+    if ((await adb('reverse', '--list').catch(() => '')).includes(String(PORT))) return;
+    await openTunnel().catch(() => sleep(1000));
+  }
+  throw new Error('o celular perdeu o caminho até este computador');
+}
+
 async function openPhone() {
   await openTunnel();
   await adb('install', '-r', APK);
@@ -227,14 +236,12 @@ async function screenOff(bia, ana) {
   await tap('Atender');
   await bia.until(TALKING, 'conectada de novo');
   await shell('cmd accessibility call-system-action 8'); // locks it, as in a pocket
-  // Some phones restart adb as they lock, and the way to the server goes with it.
-  for (let i = 0; ; i++) {
-    await sleep(1000);
-    if (await openTunnel().then(() => true, () => i > 10)) break;
-  }
+  await sleep(5000);
+  await reopenTunnel();
   assert.ok((await shell('dumpsys power')).includes("'orbit:call'"), 'o celular deveria ficar acordado durante a chamada');
   for (let passed = 0; passed < SCREEN_OFF_MS; passed += 5000) {
     await sleep(4300);
+    await reopenTunnel();
     assert.ok(await bia.run(TALKING), `o áudio parou com a tela apagada há ${passed / 1000} s`);
   }
   console.log(`ok: ${SCREEN_OFF_MS / 1000} s com a tela apagada sem perder o áudio`);

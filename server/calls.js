@@ -103,13 +103,14 @@ function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 })
       return call;
     },
 
-    /** Where a signal should go: one device, everywhere the person is logged
-     * in (still ringing, or a call from before a restart), or nowhere. */
+    /** Where a signal should go: the device in the call, everywhere the person
+     * is logged in (a call from before a restart), or nowhere: there is
+     * nothing to say to someone who has not answered. */
     route(userId, device, toId) {
       const call = between(userId, device, toId);
       if (call) {
         const [, other] = sides(call, userId);
-        return other.device ? { device: other.device } : { userId: toId };
+        return other.device && { device: other.device };
       }
       return direct.has(userId) || direct.has(toId) ? null : { userId: toId };
     },

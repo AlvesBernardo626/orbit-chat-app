@@ -48,7 +48,7 @@ export function createFakeApp({ friends = [], groups = [], incoming = [], outgoi
   });
   const session = { getToken: () => 'token', logout: jest.fn(), createRecoveryCode: jest.fn(async () => {}) };
   const composer = createComposerStore({ chat, upload });
-  const navigation = { navigate: jest.fn(), goBack: jest.fn(), replace: jest.fn(), popToTop: jest.fn(), popTo: jest.fn(), setOptions: jest.fn() };
+  const navigation = { navigate: jest.fn(), goBack: jest.fn(), dispatch: jest.fn(), replace: jest.fn(), popToTop: jest.fn(), popTo: jest.fn(), setOptions: jest.fn() };
   const wrap = (element) => (
     <AppContext.Provider value={{ api, account, chat, session, composer, calls }}>{element}</AppContext.Provider>
   );

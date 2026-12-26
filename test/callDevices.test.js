@@ -1,7 +1,7 @@
 // Calls when an account is open in more than one place.
 const { test, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { startTestServer, connect, call, register, befriend, record } = require('./helpers/server');
+const { startTestServer, connect, call, register, befriend, pause, record } = require('./helpers/server');
 
 let server;
 let sockets = [];
@@ -194,4 +194,41 @@ test('giving up right after calling or joining leaves nothing behind', async () 
   bia.socket.emit('call:group-leave', { groupId: group.id });
   assert.deepEqual((await caio.seen.of('call:group-roster')).at(-1).participantIds, []);
   assert.equal((await ask(caio, 'call:invite', { to: bia.id })).ok, true);
+});
+
+test('the same app open twice stops ringing in one window when the other answers', async () => {
+  const socket = open();
+  const second = { socket, seen: record(socket) };
+  await call(socket, 'auth:session', { token: ana.token });
+  await talking(bia, ana);
+  assert.deepEqual(await second.seen.of('call:cancelled'), [{ from: bia.id, reason: 'answered' }]);
+  assert.deepEqual(await ana.seen.of('call:cancelled'), []);
+});
+
+test('nothing about a connection gets through before the call is answered', async () => {
+  await ask(bia, 'call:invite', { to: ana.id });
+  await ask(bia, 'call:offer', { to: ana.id, sdp: 'x' });
+  await ask(bia, 'call:ice-candidate', { to: ana.id, candidate: 'x' });
+  assert.deepEqual(await ana.seen.of('call:offer'), []);
+  assert.deepEqual(await ana.seen.of('call:ice-candidate'), []);
+});
+
+test('losing the connection while calling or joining leaves nobody in the call', async (t) => {
+  await ask(bia, 'call:group-start', { groupId: group.id });
+  const users = Object.getPrototypeOf(server.collection('users'));
+  const { findOne } = users;
+  users.findOne = async function slow(...args) { await pause(15); return findOne.apply(this, args); };
+  t.after(() => { users.findOne = findOne; });
+  for (const [event, payload] of [['call:group-join', { groupId: group.id }], ['call:invite', { to: caio.id }]]) {
+    const lost = open();
+    await call(lost, 'auth:session', { token: ana.token });
+    lost.emit(event, payload);
+    await pause(8);
+    lost.disconnect();
+    await pause(300);
+  }
+  assert.deepEqual(await caio.seen.of('call:incoming'), []);
+  await ask(bia, 'call:group-leave', { groupId: group.id });
+  assert.deepEqual((await caio.seen.of('call:group-roster')).at(-1).participantIds, []);
+  assert.deepEqual(await ask(caio, 'call:invite', { to: ana.id }), { ok: true });
 });

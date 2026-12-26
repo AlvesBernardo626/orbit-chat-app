@@ -69,7 +69,7 @@ test('starting another call on the same device replaces the old one', () => {
 test('signals go to the device in the call, and only from the one that is in it', () => {
   assert.deepEqual(calls.route('ana', 'ana-pc', 'bia'), { userId: 'bia' }); // not known here
   calls.invite(ana, 'bia');
-  assert.deepEqual(calls.route('ana', 'ana-pc', 'bia'), { userId: 'bia' });
+  assert.equal(calls.route('ana', 'ana-pc', 'bia'), null); // not answered yet
   calls.answer('bia', 'bia-pc', 'ana');
   assert.deepEqual(calls.route('ana', 'ana-pc', 'bia'), { device: 'bia-pc' });
   assert.deepEqual(calls.route('bia', 'bia-pc', 'ana'), { device: 'ana-pc' });

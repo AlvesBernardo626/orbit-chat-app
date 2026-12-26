@@ -10,6 +10,7 @@ import { IconButton } from '../components/IconButton';
 import { Sheet } from '../components/Sheet';
 import { VolumeControl } from '../components/VolumeControl';
 import { useApp } from '../state/AppContext';
+import { closeCall } from '../state/openCall';
 import { useAppInFront } from '../state/usePresence';
 import { useCallTime } from '../state/useCallTime';
 import { useStore } from '../state/useStore';
@@ -25,7 +26,7 @@ const ROUTES = {
 };
 const isBuiltIn = ({ kind }) => kind === 'speaker' || kind === 'earpiece';
 
-export function CallScreen({ navigation }) {
+export function CallScreen({ navigation, route }) {
   const { calls, account } = useApp();
   const call = useStore(calls);
   const { phase, kind, entity, people, held, connectedAt } = call;
@@ -37,7 +38,7 @@ export function CallScreen({ navigation }) {
   const watching = focused && appInFront;
 
   const going = phase === 'calling' || phase === 'connected';
-  useEffect(() => { if (!going) navigation.goBack(); }, [going, navigation]);
+  useEffect(() => { if (!going) closeCall(navigation, route); }, [going, navigation, route]);
   if (!going) return null;
 
   const connected = phase === 'connected';

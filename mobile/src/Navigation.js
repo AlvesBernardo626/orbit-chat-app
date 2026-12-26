@@ -25,6 +25,7 @@ import { PersonScreen } from './screens/PersonScreen';
 import { YouScreen } from './screens/YouScreen';
 import { useApp } from './state/AppContext';
 import { tabBadges } from './state/conversations';
+import { openCall } from './state/openCall';
 import { useStore } from './state/useStore';
 import { colors, fonts, tabBarHeight } from './theme';
 
@@ -70,16 +71,16 @@ export function Navigation() {
   const container = useNavigationContainerRef();
   const [onCallScreen, setOnCallScreen] = useState(false);
   const look = useCallback(() => setOnCallScreen(container.getCurrentRoute()?.name === 'Chamada'), [container]);
-  const openCall = () => container.navigate('Chamada');
+  const showCall = () => openCall(container);
   useEffect(() => { askNotificationsOnce(NativeOrbitPrefs).catch(() => {}); }, []);
   return (
     <View style={styles.fill}>
-      {!onCallScreen && <CallBar onPress={openCall} />}
+      {!onCallScreen && <CallBar onPress={showCall} />}
       {/* Measures again, so screens leave no room for a status bar that is above the call bar. */}
       <SafeAreaProvider style={styles.fill}>
         <Screens container={container} onChange={look} />
       </SafeAreaProvider>
-      <IncomingCall onAnswered={openCall} />
+      <IncomingCall onAnswered={showCall} />
     </View>
   );
 }

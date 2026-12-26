@@ -76,3 +76,30 @@ test('nothing is reported after the watch is stopped', (t) => {
   tick(120000);
   assert.deepEqual(seen, []);
 });
+
+test('a connection that never happens is reported lost', (t) => {
+  const { seen, tick } = setup(t);
+  tick(29500);
+  assert.deepEqual(seen, []);
+  tick(60000);
+  assert.deepEqual(seen, ['lost']);
+});
+
+test('one that takes a while to happen is not', (t) => {
+  const { pc, seen, tick } = setup(t);
+  tick(20000);
+  pc.become('connecting');
+  pc.become('connected');
+  tick(60000);
+  assert.deepEqual(seen, []);
+});
+
+test('one that is interrupted before it happens is not lost once it does', (t) => {
+  const { pc, seen, tick } = setup(t);
+  tick(10000);
+  pc.become('disconnected');
+  tick(8000);
+  pc.become('connected');
+  tick(60000);
+  assert.deepEqual(seen, ['trouble', 'restart', 'recovered']);
+});

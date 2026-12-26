@@ -257,3 +257,30 @@ test('a mic muted before or during a phone call stays muted after it', async () 
   assert.equal(track.enabled, true);
   assert.equal(bia.call.remoteMicMuted, false);
 });
+
+test('an offer does not open the microphone before the person answers', async () => {
+  const { bia } = setup();
+  let asked = 0;
+  bia.nextMicrophone = async () => { asked += 1; return new FakeStream([new FakeTrack('audio')]); };
+  bia.deliver('call:incoming', { id: 'ana', username: 'ana' });
+  bia.deliver('call:offer', { from: 'ana', sdp: { type: 'offer', tracks: [] } });
+  await settle();
+  assert.equal(bia.call.state, 'ringing');
+  assert.equal(asked, 0);
+  assert.deepEqual(bia.connections, []);
+});
+
+test('a call that is answered but never connects ends by itself', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const { bia } = setup();
+  bia.deliver('call:incoming', { id: 'ana', username: 'ana' }); // and ana vanishes
+  await bia.call.acceptIncoming();
+  const [mic] = bia.call.localStream.getAudioTracks();
+  t.mock.timers.tick(29000);
+  assert.equal(bia.call.state, 'connected');
+  t.mock.timers.tick(1000);
+  await settle();
+  assert.equal(bia.call.state, 'idle');
+  assert.ok(mic.stopped);
+  assert.deepEqual(bia.sent.at(-1), { event: 'call:end', payload: { to: 'ana' } });
+});

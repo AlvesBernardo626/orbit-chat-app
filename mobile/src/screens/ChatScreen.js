@@ -14,6 +14,7 @@ import { MessageRow } from '../components/MessageRow';
 import { notify } from '../components/Notice';
 import { Sheet } from '../components/Sheet';
 import { useApp } from '../state/AppContext';
+import { openCall } from '../state/openCall';
 import { aboutLine, conversationWith } from '../state/conversations';
 import { fileUrl } from '../platform/files';
 import { useAppInFront } from '../state/usePresence';
@@ -84,7 +85,7 @@ function CallEntry({ entity, isGroup, navigation }) {
   const talking = (isGroup && !here && entity.activeCallMemberIds?.length) || 0;
 
   async function enter() {
-    if (await (isGroup ? calls.callGroup(entity) : calls.callFriend(entity))) navigation.navigate('Chamada');
+    if (await (isGroup ? calls.callGroup(entity) : calls.callFriend(entity))) openCall(navigation);
   }
   if (!talking) return <IconButton icon="phone" label={here ? 'Voltar para a chamada' : 'Ligar'} color={here ? colors.ok : colors.text} onPress={enter} />;
   return (
