@@ -80,7 +80,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 
 ---
 
-### Tarefa 1: servidor avisa de mensagens
+### Task 1: servidor avisa de mensagens
 
 **Files:** Create `server/push.js`, `server/alerts.js`, `test/push.test.js`, `test/alerts.test.js`; Modify `server/{db,index,start}.js`, `render.yaml`, `test/helpers/{fakeMongo,server}.js`
 
@@ -113,7 +113,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 - [ ] **Passo 6:** Run: `npm test` — Expected: PASS.
 - [ ] **Passo 7: Commit** `Alert closed phones about new messages`
 
-### Tarefa 2: servidor chama celulares fechados
+### Task 2: servidor chama celulares fechados
 
 **Files:** Modify `server/{alerts,calls,index}.js`, `test/callRegistry.test.js`; Create `test/callAlerts.test.js`
 
@@ -141,7 +141,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 - [ ] **Passo 4:** Run: `npm test` e `npm run test:calls`, este também com o 1.9.0 em algumas janelas (`ORBIT_OLD_APP`) — Expected: PASS.
 - [ ] **Passo 5: Commit** `Ring phones whose app is closed`
 
-### Tarefa 3: o Android toca e avisa sem abrir o app
+### Task 3: o Android toca e avisa sem abrir o app
 
 **Files:** Create `push/{OrbitMessaging,IncomingCalls,IncomingCallActivity,MessageAlerts}.kt`, `OrbitAlerts.kt`, `mobile/specs/NativeOrbitAlerts.js`, `mobile/android/app/src/debug/` (receptor de teste); Modify `OrbitCalls.kt`, `MainActivity.kt`, `MainApplication.kt`, `OrbitPackage.kt`, `AndroidManifest.xml`, `app/build.gradle`, `mobile/.gitignore`, `test/e2e/phoneControls.js`
 
@@ -166,7 +166,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 - [ ] **Passo 6:** Run: `npx jest` e `npm run test:phone` — Expected: PASS.
 - [ ] **Passo 7: Commit** `Show calls and messages without opening the phone app`
 
-### Tarefa 4: abrir pela notificação, atender bloqueado, dormir
+### Task 4: abrir pela notificação, atender bloqueado, dormir
 
 **Files:** Create `mobile/src/platform/background.js`, `mobile/src/state/alertStore.js`, `mobile/src/components/LockedCover.js`, `mobile/__tests__/{alertStore,background,lockedCover}.test.js`; Modify `mobile/src/{services,Navigation}.js`, `mobile/src/state/{createServices,session}.js`, `mobile/src/platform/reconnect.js`, `mobile/src/screens/CallScreen.js`, `mobile/jest.setup.js`
 
@@ -191,7 +191,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 - [ ] **Passo 4: No aparelho**, parte `answer` de `test:phone:alerts`: o servidor local recebe um `push` cujo `send` entrega cada aviso por `sendAlert`, sem passar pelo Google: app morto, a janela do PC liga, o aviso chega, o roteiro toca em Atender, e o PC ouve o celular; repetir com o celular bloqueado sem senha; cancelar durante a abertura. Run — Expected: PASS. **Se o Android recusar o microfone sobre a tela bloqueada**, Atender passa a pedir o desbloqueio, e isso é dito ao dono.
 - [ ] **Passo 5: Commit** `Answer calls from a closed or locked phone`
 
-### Tarefa 5: o que falta permitir
+### Task 5: o que falta permitir
 
 **Files:** Create `mobile/src/screens/AlertsScreen.js`, `mobile/__tests__/alertsScreen.test.js`; Modify `OrbitAlerts.kt`, `NativeOrbitAlerts.js`, `mobile/src/platform/permissions.js`, `mobile/src/screens/YouScreen.js`, `mobile/src/Navigation.js`, `renderer/index.html`
 
@@ -203,7 +203,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 - [ ] **Passo 4:** Run: `npx jest`, `npm test` — Expected: PASS. No aparelho, retirar cada permissão e ver o item aparecer e o botão abrir a página certa.
 - [ ] **Passo 5: Commit** `Show what a phone still needs to receive calls`
 
-### Tarefa 6: atualizar por dentro do app
+### Task 6: atualizar por dentro do app
 
 **Files:** Create `OrbitUpdates.kt`, `mobile/specs/NativeOrbitUpdates.js`, `mobile/src/state/updateStore.js`, `mobile/src/components/UpdateSheet.js`, `mobile/__tests__/updateStore.test.js`; Modify `mobile/src/server/{hosted,local}.js`, `mobile/App.js`, `mobile/src/screens/YouScreen.js`, `AndroidManifest.xml`
 
@@ -224,7 +224,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 - [ ] **Passo 3: No aparelho**, com o dono confirmando no instalador: versão de testes instalada, outra de número maior servida pelo PC; atualizar mantém o login. Repetir com um arquivo alterado: recusado.
 - [ ] **Passo 4: Commit** `Update the phone app from inside it`
 
-### Tarefa 7: versão assinada e publicação conjunta
+### Task 7: versão assinada e publicação conjunta
 
 **Files:** Modify `mobile/android/app/build.gradle`, `.github/workflows/release.yml`, `README.md`, `BUILD.md`; Create `mobile/scripts/release-info.js`, `test/releaseInfo.test.js`, `docs/instalar-no-android.md`
 
@@ -235,7 +235,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 - [ ] **Passo 5: Textos.** `docs/instalar-no-android.md` para os amigos: autorizar o celular, baixar, permitir a instalação, o que o Android pergunta. `README.md` refeito, porque descreve um app sem grupos nem servidor. `BUILD.md`: chaves, segredos, Firebase e como publicar.
 - [ ] **Passo 6: Commit** `Publish the signed phone app together with the desktop one`
 
-### Tarefa 8: provas, revisão e publicação
+### Task 8: provas, revisão e publicação
 
 - [ ] **Passo 1: Avisos de verdade.** Com os arquivos do dono, o servidor local usa o Firebase real. O roteiro lê o arquivo da credencial e não mostra nada dele.
 
