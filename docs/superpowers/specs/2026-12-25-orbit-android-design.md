@@ -60,6 +60,9 @@ pessoa e transmite a própria.
   Androids certificados se o pacote estiver registrado no Google. A conta de
   **distribuição limitada** é gratuita, dispensa documento e vale para até 50
   aparelhos; cada pessoa autoriza o próprio celular por QR code ou link.
+  Conferido de novo em 26/12/2026: as páginas do Google se contradizem sobre o
+  Brasil (uma diz que já vale, outra que só em 2027 para quem instala direto por
+  um arquivo), e só aceitam nomes de pacote nunca vistos num Android.
   Fonte: https://developer.android.com/developer-verification/guides/limited-distribution
 - Atualizações só instalam se assinadas com a mesma chave. Perder a chave
   obriga todos a desinstalar e instalar de novo.
