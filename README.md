@@ -1,46 +1,55 @@
 # Orbit
 
-App de desktop (Electron) para conversas, chamadas de voz e compartilhamento de tela entre amigos, inspirado visualmente no Discord.
+App para conversar, ligar e transmitir a tela entre amigos, no Windows e no Android, inspirado visualmente no Discord.
 
-## Como rodar
+- Amigos por `nome#tag`, conversas diretas e em grupo, com respostas, menções, fotos e arquivos
+- Chamadas de voz diretas e em grupo
+- Transmissão de tela, com som, do PC e do celular
+- No celular, chamadas e mensagens chegam com o app fechado
+- Atualização automática nos dois
+
+**Instalar:** baixe a [última versão](https://github.com/AlvesBernardo626/orbit-chat-app/releases/latest). No Windows, o arquivo `Orbit-Setup`. No Android, siga o [passo a passo](docs/instalar-no-android.md).
+
+## Como funciona
+
+| Pasta | O que é |
+|---|---|
+| `renderer/`, `main.js`, `preload.js` | o app do Windows (Electron) |
+| `mobile/` | o app do Android (React Native, com partes em Kotlin) |
+| `shared/client/` | conexão, conversas e chamadas, usadas pelos dois apps |
+| `server/` | contas, conversas, entrega de mensagens e sinalização das chamadas (Express, Socket.IO, MongoDB) |
+
+A voz e a tela vão direto de uma pessoa para a outra por WebRTC. Um servidor TURN só entra quando a rede não deixa. Os avisos do celular passam pelo Firebase e não levam o texto das mensagens.
+
+## Rodar no computador
+
+Precisa do Node.js 22.
 
 ```bash
 npm install
+npm run server:test    # servidor de testes, com contas inventadas e sem banco
+```
+
+Em outro terminal, abra o app ligado a esse servidor. No PowerShell:
+
+```powershell
+$env:ORBIT_SERVER_URL = 'http://localhost:4732'
 npm start
+npm start -- --profile=2    # uma segunda pessoa, em outro terminal
 ```
 
-Na primeira execução, essa instância também sobe o servidor de sinalização local (porta `4732`, apenas em `127.0.0.1`) que guarda usuários, amigos e mensagens em `data/db.json`.
+Sem `ORBIT_SERVER_URL`, o app usa o servidor de verdade.
 
-## Testando localmente com duas "pessoas"
-
-Como é um teste local (uma máquina só), cada janela precisa de uma identidade própria. Use `--profile` para isolar o login de cada janela:
+## Testes
 
 ```bash
-npm start                       # primeira pessoa (perfil "default")
-npm start -- --profile=2        # segunda pessoa, em outra janela/terminal
+npm test                         # servidor e código compartilhado
+cd mobile && npm test            # app do Android
+npm run test:chat                # duas janelas de verdade conversando
+npm run test:calls               # várias janelas em chamada
+npm run test:phone               # um celular de verdade, ligado por adb
+npm run test:phone:share         # transmissão de tela no celular
+npm run test:phone:alerts        # chamadas e mensagens com o app fechado
 ```
 
-A primeira instância aberta assume o papel de servidor; as demais apenas se conectam a ela. **Não fixe a primeira janela como a única** — se ela for fechada, o servidor cai junto e as outras janelas perdem a conexão. Para uma sessão mais estável, rode o servidor separado num terminal à parte:
-
-```bash
-node server/start.js
-```
-
-e então abra quantas instâncias quiser com `npm start -- --profile=N`, todas se conectando a esse servidor.
-
-Cada perfil salva seu próprio login em `%APPDATA%/orbit-chat/profile-N/session.json` — é assim que "Aline#1133" e "Marcos#2497" continuam sendo pessoas diferentes mesmo reabrindo o app depois.
-
-## O que dá pra testar
-
-- Criar perfil (nome + tag gerada automaticamente, ex: `Aline Ferraz#1133`)
-- Editar foto, nome, status (online/ausente/não perturbe/invisível) e mensagem de status
-- Adicionar amigos pelo `nome#tag`, aceitar/recusar/cancelar pedidos
-- Conversar por texto em tempo real
-- Ligar para um amigo (voz, via WebRTC) direto da lista de amigos ou do cabeçalho da conversa
-- Compartilhar tela durante uma chamada (usa o seletor nativo de janela/tela do Electron)
-
-## Escopo e limitações conhecidas
-
-- Chamada é 1:1 (sem chamadas em grupo)
-- Sem TURN server: funciona bem na mesma máquina/rede local; atrás de NATs mais restritivos em internet aberta pode falhar a conexão P2P
-- Persistência em arquivo JSON simples (`data/db.json`), não um banco de verdade — ótimo para testar, não para produção
+Como gerar, assinar e publicar está no [BUILD.md](BUILD.md).

@@ -29,6 +29,7 @@ class OrbitUpdates(private val context: ReactApplicationContext) : NativeOrbitUp
   private val worker = Executors.newSingleThreadExecutor()
   private val file = File(File(context.cacheDir, "update"), "Orbit.apk")
   private val installing = AtomicReference<Promise?>()
+  @Volatile private var session = -1 // the last one; what is said of others comes late
 
   /** Android tells how the installation goes; only it can send this. */
   private val results = object : BroadcastReceiver() {
@@ -129,15 +130,16 @@ class OrbitUpdates(private val context: ReactApplicationContext) : NativeOrbitUp
       params.setAppPackageName(context.packageName) // anything else is refused
       params.setSize(file.length())
       val id = installer.createSession(params)
-      installer.openSession(id).use { session ->
-        session.openWrite("Orbit", 0, file.length()).use { to ->
+      session = id
+      installer.openSession(id).use { opened ->
+        opened.openWrite("Orbit", 0, file.length()).use { to ->
           file.inputStream().use { it.copyTo(to) }
-          session.fsync(to)
+          opened.fsync(to)
         }
         // Mutable: Android adds the answer to it.
-        val answer = Intent(RESULT).setPackage(context.packageName).putExtra(PackageInstaller.EXTRA_SESSION_ID, id)
+        val answer = Intent(RESULT).setPackage(context.packageName)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-        session.commit(PendingIntent.getBroadcast(context, id, answer, flags).intentSender)
+        opened.commit(PendingIntent.getBroadcast(context, id, answer, flags).intentSender)
       }
     } catch (e: Exception) {
       Log.w(NAME, "install", e)
@@ -146,6 +148,7 @@ class OrbitUpdates(private val context: ReactApplicationContext) : NativeOrbitUp
   }
 
   private fun installerSaid(intent: Intent) {
+    if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != session) return
     when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
       PackageInstaller.STATUS_PENDING_USER_ACTION -> {
         val question = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)

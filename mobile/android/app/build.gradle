@@ -87,8 +87,9 @@ def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
 /** What Google's plugin takes from google-services.json, a file that is not in
  * this public repository. Without it the app has no alerts while closed. */
+def googleServices = file(System.getenv("ORBIT_GOOGLE_SERVICES") ?: "google-services.json")
 def firebaseOf = { String applicationId ->
-    def file = file("google-services.json")
+    def file = googleServices
     if (!file.exists()) return [:]
     def json = new groovy.json.JsonSlurper().parse(file)
     def client = json.client.find { it.client_info.android_client_info.package_name == applicationId }
@@ -97,6 +98,29 @@ def firebaseOf = { String applicationId ->
         google_app_id: client.client_info.mobilesdk_app_id, google_api_key: client.api_key[0].current_key,
         gcm_defaultSenderId: json.project_info.project_number, project_id: json.project_info.project_id,
     ]
+}
+
+/** The version is the desktop app's. Android only compares the number, made as
+ * in mobile/scripts/release-info.js. ORBIT_TEST_VERSION: to test updating. */
+def orbitVersion = System.getenv("ORBIT_TEST_VERSION") ?: new groovy.json.JsonSlurper().parse(file("../../../package.json")).version
+def orbitVersionCode = {
+    def parts = orbitVersion =~ /^(\d+)\.(\d{1,2})\.(\d{1,2})$/
+    if (!parts.matches()) throw new GradleException("version ${orbitVersion}: three numbers, the last two up to 99")
+    return parts.group(1).toInteger() * 10000 + parts.group(2).toInteger() * 100 + parts.group(3).toInteger()
+}()
+
+/** What is missing to make a version for people to install. The key and its
+ * password never enter this public repository. */
+def keystore = System.getenv("ORBIT_KEYSTORE")
+def releaseProblems = [
+    "ORBIT_KEYSTORE must be the path of the signing key": !keystore || !file(keystore).exists(),
+    "ORBIT_KEYSTORE_PASSWORD is missing": !System.getenv("ORBIT_KEYSTORE_PASSWORD"),
+    "google-services.json is missing: the app would have no alerts while closed": !googleServices.exists(),
+    "ORBIT_SERVER is only for test builds": System.getenv("ORBIT_SERVER") != null,
+    "ORBIT_TEST_VERSION is only for test builds": System.getenv("ORBIT_TEST_VERSION") != null,
+].findAll { it.value }*.key
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst { if (releaseProblems) throw new GradleException("Cannot make a release:\n- " + releaseProblems.join("\n- ")) }
 }
 
 // The same ringtone as on the desktop.
@@ -116,10 +140,12 @@ android {
         applicationId "com.orbit.chat.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode orbitVersionCode
+        versionName orbitVersion
     }
     buildFeatures { resValues true }
+    // Compressed: there is no store to make the download smaller.
+    packaging { jniLibs { useLegacyPackaging true } }
     sourceSets { main.res.srcDirs += [layout.buildDirectory.dir("generated/ringtone").get().asFile] }
     signingConfigs {
         debug {
@@ -127,6 +153,12 @@ android {
             storePassword 'android'
             keyAlias 'androiddebugkey'
             keyPassword 'android'
+        }
+        release {
+            if (keystore) storeFile file(keystore)
+            storePassword System.getenv("ORBIT_KEYSTORE_PASSWORD")
+            keyAlias 'orbit'
+            keyPassword System.getenv("ORBIT_KEYSTORE_PASSWORD")
         }
     }
     buildTypes {
@@ -136,9 +168,7 @@ android {
             firebaseOf("com.orbit.chat.mobile.dev").each { name, value -> resValue "string", name, value }
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             firebaseOf("com.orbit.chat.mobile").each { name, value -> resValue "string", name, value }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"

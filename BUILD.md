@@ -12,10 +12,10 @@ Isso só funciona para quem instalou pelo instalador (não existe mais o modo po
 
 A publicação é automática (`.github/workflows/release.yml`):
 
-1. Suba a versão: `npm version 1.5.3 --no-git-tag-version` (sempre maior que a anterior, senão ninguém recebe a atualização).
+1. Suba a versão: `npm version 1.11.0 --no-git-tag-version` (sempre maior que a anterior, senão ninguém recebe a atualização). Os dois últimos números vão até 99. Vale para o Windows e para o Android.
 2. Faça commit e push na `main`.
 
-A partir daí o GitHub roda os testes, gera o instalador, espera o Render colocar esse mesmo commit no ar e só então publica a release com os 3 arquivos que o auto-update usa. Acompanhe na aba **Actions** do repositório.
+A partir daí o GitHub roda os testes, gera e assina o APK, gera o instalador, espera o Render colocar esse mesmo commit no ar e só então publica a release com tudo junto: os 3 arquivos que o auto-update do Windows usa, o `Orbit-<versão>.apk` e o `orbit-android.json`, por onde os celulares descobrem a versão nova. Se uma parte falhar, nada é publicado. Acompanhe na aba **Actions** do repositório.
 
 Um push na `main` sem mudar a versão atualiza só o servidor. Isso basta quando a mudança está apenas em `server/`.
 
@@ -52,7 +52,7 @@ Alternativa: qualquer TURN próprio (ex: coturn) via `TURN_URLS` (separadas por 
 
 ## App de Android
 
-O app fica em `mobile/`, com dependências próprias, e usa o código de conexão e chamadas de `shared/client/`. Ainda está em desenvolvimento e não faz parte das releases.
+O app fica em `mobile/`, com dependências próprias, e usa o código de conexão e chamadas de `shared/client/`. Para os amigos instalarem, mande [este passo a passo](docs/instalar-no-android.md).
 
 Precisa do JDK 17 e do Android SDK (plataforma 37.0, build-tools 37.0.0 e NDK 28.2.13676358). Na máquina de desenvolvimento eles ficam em `C:\Android`. No PowerShell:
 
@@ -68,6 +68,41 @@ cd android
 
 O APK sai em `mobile/android/app/build/outputs/apk/debug/app-debug.apk` e abre sozinho, sem cabo. Para instalar num celular com a **depuração USB** ligada: `C:\Android\Sdk\platform-tools\adb install -r <caminho do apk>`.
 
-A versão de desenvolvimento abre numa tela de diagnóstico, que testa o microfone e a captura de tela no próprio aparelho.
+Essa é a versão de testes: aparece como **Orbit teste**, ao lado do Orbit de verdade, sem mexer nele. Montada com `$env:ORBIT_SERVER = 'local'`, ela usa o servidor deste computador (`npm run server:test`), pelo caminho aberto com `adb reverse tcp:4732 tcp:4732`.
 
 Mantenha o projeto numa pasta de caminho curto, como `C:\Orbit`: a compilação falha no Windows com caminhos longos.
+
+### Chave de assinatura
+
+O Android só atualiza um app por outro assinado com a mesma chave. **Se a chave ou a senha se perderem, todos terão de desinstalar e instalar de novo**: guarde uma cópia das duas fora do computador. Elas nunca entram neste repositório, que é público.
+
+A chave é criada uma vez só. O comando pede a senha, sem mostrá-la:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\Orbit-chaves" | Out-Null; & "C:\Android\jdk-17\bin\keytool.exe" -genkeypair -keystore "$env:USERPROFILE\Orbit-chaves\orbit.keystore" -alias orbit -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=Orbit"
+```
+
+### Avisos com o app fechado (Firebase)
+
+Chegam pelo Firebase Cloud Messaging, que é gratuito. São dois arquivos do mesmo projeto do Firebase:
+
+- `google-services.json`, com os apps `com.orbit.chat.mobile` e `com.orbit.chat.mobile.dev`: vai em `mobile/android/app/`, já ignorado pelo Git. Sem ele a versão de testes funciona, mas só recebe chamadas aberta.
+- A credencial do servidor (**Configurações do projeto > Contas de serviço > Gerar nova chave privada**): o conteúdo do arquivo vai na variável `FIREBASE_SERVICE_ACCOUNT` do Render. É secreta. Sem ela, o servidor funciona e não avisa ninguém.
+
+### O que o GitHub precisa para publicar
+
+Em **Settings > Environments**, um ambiente chamado `publicacao`, com **Deployment branches and tags** limitado à `main`:
+
+| Nome | Tipo | Valor |
+|---|---|---|
+| `ORBIT_KEYSTORE` | secret | o arquivo da chave em base64, copiado pelo comando abaixo |
+| `ORBIT_KEYSTORE_PASSWORD` | secret | a senha da chave |
+| `GOOGLE_SERVICES` | variable | o conteúdo do `google-services.json` |
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\Orbit-chaves\orbit.keystore")) | Set-Clipboard
+```
+
+### Autorizar celulares
+
+O pacote `com.orbit.chat.mobile` é registrado no Android Developer Console com uma conta de **distribuição limitada**, gratuita e para até 50 aparelhos. Cada celular é autorizado uma vez: mande o link gerado no painel, que vale 7 dias, e digite lá o código que a pessoa receber.

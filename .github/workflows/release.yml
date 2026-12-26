@@ -1,5 +1,6 @@
 # Every push runs the tests. On main, a version in package.json that has no
-# release yet is also built and published, and installed apps update themselves.
+# release yet is also built and published, for Windows and for Android together,
+# and installed apps update themselves. Nothing goes out unless both are ready.
 name: Testar e publicar
 
 on:
@@ -22,7 +23,6 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  # Does not hold the desktop release back yet: the phone app is not released.
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -51,23 +51,17 @@ jobs:
           path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
 
-  release:
-    needs: test
+  version:
     if: github.ref == 'refs/heads/main'
-    runs-on: windows-latest
-    timeout-minutes: 45
-    permissions:
-      contents: write
-    concurrency:
-      group: release
-    defaults:
-      run:
-        shell: bash
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-
       - name: Verificar se a versão já foi publicada
         id: version
         run: |
@@ -81,14 +75,77 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+  # The signing key is only within reach here: its environment is for main alone.
+  android-release:
+    needs: [test, android, version]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: publicacao
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        if: steps.version.outputs.publish == 'true'
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: 17
+      - run: npm ci
+        working-directory: mobile
+
+      - name: Gerar o APK assinado
+        env:
+          KEY: ${{ secrets.ORBIT_KEYSTORE }}
+          ORBIT_KEYSTORE_PASSWORD: ${{ secrets.ORBIT_KEYSTORE_PASSWORD }}
+          GOOGLE_SERVICES: ${{ vars.GOOGLE_SERVICES }}
+          ORBIT_KEYSTORE: ${{ runner.temp }}/orbit.keystore
+          ORBIT_GOOGLE_SERVICES: ${{ runner.temp }}/google-services.json
+        run: |
+          if [ -z "$KEY" ] || [ -z "$ORBIT_KEYSTORE_PASSWORD" ] || [ -z "$GOOGLE_SERVICES" ]; then
+            echo "::error::Faltam valores no ambiente publicacao do GitHub. Veja o BUILD.md."
+            exit 1
+          fi
+          base64 --decode <<< "$KEY" > "$ORBIT_KEYSTORE"
+          printf '%s' "$GOOGLE_SERVICES" > "$ORBIT_GOOGLE_SERVICES"
+          cd mobile/android
+          ./gradlew assembleRelease
+
+      - name: Apagar a chave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/orbit.keystore" "$RUNNER_TEMP/google-services.json"
+
+      - name: Conferir o APK
+        run: node mobile/scripts/release-info.js mobile/android/app/build/outputs/apk/release/app-release.apk publicar
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-android
+          path: publicar
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [version, android-release]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
       - name: Gerar o instalador
-        if: steps.version.outputs.publish == 'true'
         run: |
           if [ -n "$ORBIT_SERVER_URL" ]; then
             echo "::error::ORBIT_SERVER_URL não pode estar definida ao publicar."
@@ -98,10 +155,14 @@ jobs:
           npm ci
           npm run dist -- --publish never
 
-      # The new app may depend on the new server, so it only goes out once
+      - uses: actions/download-artifact@v4
+        with:
+          name: orbit-android
+          path: publicar
+
+      # The new apps may depend on the new server, so they only go out once
       # Render is running this same commit.
       - name: Esperar o servidor novo entrar no ar
-        if: steps.version.outputs.publish == 'true'
         run: |
           url=$(node -p "require('./shared/constants').SERVER_URL")
           for _ in $(seq 60); do
@@ -115,8 +176,8 @@ jobs:
           exit 1
 
       - name: Publicar a release
-        if: steps.version.outputs.publish == 'true'
         run: |
-          v="${{ steps.version.outputs.version }}"
+          v="${{ needs.version.outputs.version }}"
           gh release create "v$v" --target "$GITHUB_SHA" --title "Orbit $v" --generate-notes \
-            "dist/Orbit-Setup-$v.exe" "dist/Orbit-Setup-$v.exe.blockmap" dist/latest.yml
+            "dist/Orbit-Setup-$v.exe" "dist/Orbit-Setup-$v.exe.blockmap" dist/latest.yml \
+            "publicar/Orbit-$v.apk" publicar/orbit-android.json
