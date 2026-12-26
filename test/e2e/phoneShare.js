@@ -3,7 +3,7 @@
 //
 //   npm run test:phone:share                    everything
 //   node test/e2e/phoneShare.js watch group     only some parts: watch,
-//                                               qualities, together, group
+//                                               qualities, together, group, crowd, lock
 //
 // Everything on the phone's screen goes to windows on this computer meanwhile.
 // Android asks before each capture, and here the script answers for whoever
@@ -23,8 +23,9 @@ const { createAccounts } = require('./people');
 const { exposeScreens } = require('./screens');
 const { createWindows, sleep } = require('./windows');
 
-const DEADLINE_MS = 240000;
+const DEADLINE_MS = 300000;
 const NAMES = ['ana', 'bia', 'caio', 'davi', 'zeca'];
+const GUEST = 'gil';
 // Between the green of the pretend screen, #00c853, and how some decoders show it, #13e858: a canvas is sent in other color rules.
 const GREEN = 0x08d755;
 const { openWindow, closeAll } = createWindows('share', ['ana (PC)', ...NAMES.slice(1)]);
@@ -47,7 +48,7 @@ async function arrives(window, read, check, what, tries = 20) {
   let seen;
   for (let i = 0; i < tries; i++) {
     seen = await window.run(`${read}()`);
-    if (seen && check(seen)) { console.log(`ok: ${what} (${seen.width}x${seen.height}, ${seen.fps} quadros, ${seen.kbps} kbps)`); return seen; }
+    if (seen && check(seen)) { console.log(`ok: ${what} (${seen.width}x${seen.height}, ${seen.fps} quadros, ${seen.kbps} kbps, ${seen.codec})`); return seen; }
     if (!seen) await sleep(500);
   }
   throw new Error(`não aconteceu: ${what} (${JSON.stringify(seen)})`);
@@ -130,6 +131,17 @@ async function shareWithGroup(windows, group) {
 }
 
 /** Last, because it leaves the phone locked. */
+/** Past four people watching, each one gets a smaller image. */
+async function shareWithCrowd(windows, group, guest) {
+  await Promise.all(windows.map((window, i) => arrives(window, 'fromPhoneInGroup', ({ width }) => width > 700, `${NAMES[i + 1]} recebe a imagem inteira`, 40)));
+  await windows[0].run(`guestJoins(${JSON.stringify(guest.token)}, ${JSON.stringify(group)})`);
+  await windows[0].until('hearsEveryone(5)', 'chega a quinta pessoa');
+  await sleep(25000); // the image starts small for everyone and grows
+  await Promise.all(windows.map((window, i) => arrives(window, 'fromPhoneInGroup', ({ width }) => width <= 360, `com cinco assistindo, ${NAMES[i + 1]} recebe a imagem menor`)));
+  await windows[0].run('guest.leaveCall()');
+  await windows[0].until('hearsEveryone(4)', 'a quinta pessoa sai');
+}
+
 async function lockWhileSharing(windows) {
   await shell('cmd accessibility call-system-action 8');
   await sleep(2000);
@@ -143,8 +155,9 @@ async function lockWhileSharing(windows) {
 async function main() {
   await findPhone();
   await startServer('fake://share', { port: PORT });
-  const { users, group } = await createAccounts(PORT, NAMES);
+  const { users, group } = await createAccounts(PORT, [...NAMES, GUEST]);
   const [ana, ...others] = users;
+  const guest = others.pop();
   const [, ...windows] = await Promise.all([openPhone(), ...others.map(({ token }, i) => openWindow(i + 1, token, exposeScreens))]);
   const [bia] = windows;
   const alone = { watch: watchThePc, qualities: shareEachQuality, together: shareTogether };
@@ -156,8 +169,10 @@ async function main() {
   for (const part of Object.keys(alone).filter(asked)) await alone[part](bia);
   await bia.run('one.endCall()');
   await onPhone('Conversas', 'a chamada acaba e a tela fecha');
-  if (!asked('group')) return;
+  if (!['group', 'crowd', 'lock'].some(asked)) return;
   await shareWithGroup(windows, group);
+  if (asked('crowd')) await shareWithCrowd(windows, group, guest);
+  if (!asked('lock')) return;
   await lockWhileSharing(windows);
   assert.equal(await orbitInFront().catch(() => false), false);
 }

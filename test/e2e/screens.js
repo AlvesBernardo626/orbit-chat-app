@@ -39,6 +39,18 @@ async function exposeScreens(window) {
         kbps: Math.round((now.bytesReceived - before.bytesReceived) * 8 / 1000 / seconds),
       };
     };
+    /** One more person in the group call, without a window of their own. */
+    window.guestJoins = async (token, group) => {
+      const { createApi } = await import(${JSON.stringify(window.base)} + '../../shared/client/api.js');
+      const { socket, emit, on } = createApi(io(orbit.serverUrl, { transports: ['websocket'], forceNew: true }));
+      await new Promise((resolve) => socket.once('connect', resolve));
+      await socket.timeout(5000).emitWithAck('auth:session', { token });
+      window.guest = new many.constructor({
+        ...many.platform, emit, on, socket, toast() {},
+        playVoice: () => ({ setMuted() {}, setVolume() {}, stop() {} }), trackSpeaking: () => ({ isSpeaking: () => false, stop() {} }),
+      });
+      guest.joinActiveCall(group);
+    };
     window.fromPhone = () => arriving(one.pc, one.remoteScreenStream);
     window.fromPhoneInGroup = () => {
       const phone = [...many.peers.values()].find((e) => e.remoteSharing);

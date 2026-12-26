@@ -179,7 +179,8 @@ async function pressNotification(text, button) {
   }
 }
 
-const asking = async () => (await shell('dumpsys activity activities | grep topResumedActivity')).includes('.MediaProjectionPermissionActivity ');
+// Between one screen and the next there is none in front, and grep finds nothing.
+const asking = async () => (await shell('dumpsys activity activities | grep topResumedActivity || true')).includes('.MediaProjectionPermissionActivity ');
 
 /** Android's question before a capture, answered with yes. Nothing else of
  * the system is ever touched. withAnswer: what to do at the same moment. */

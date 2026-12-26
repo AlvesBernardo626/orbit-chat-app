@@ -20,8 +20,12 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
-    // Android only allows screen capture while a service shows a notification.
-    WebRTCModuleOptions.getInstance().enableMediaProjectionService = true
+    WebRTCModuleOptions.getInstance().apply {
+      // Android only allows screen capture while a service shows a notification.
+      enableMediaProjectionService = true
+      videoEncoderFactory = VideoEncoders()
+      videoDecoderFactory = VideoDecoders()
+    }
     loadReactNative(this)
   }
 }
