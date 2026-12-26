@@ -3,6 +3,7 @@ jest.unmock('@react-navigation/native');
 import { Text } from 'react-native';
 import { createNavigationContainerRef, createNavigatorFactory, NavigationContainer, StackRouter, useNavigationBuilder } from '@react-navigation/native';
 import { CallScreen } from '../src/screens/CallScreen';
+import { WatchScreen } from '../src/screens/WatchScreen';
 import { openCall } from '../src/state/openCall';
 import { createFakeApp, ME, person } from './helpers/app';
 import { show } from './helpers/screen';
@@ -32,11 +33,12 @@ async function open() {
         <Screen name="Inicio" component={Blank} />
         <Screen name="Chat" component={Blank} />
         <Screen name="Chamada" component={CallScreen} />
+        <Screen name="Tela" component={WatchScreen} />
         <Screen name="NovoGrupo" component={Blank} />
       </Navigator>
     </NavigationContainer>,
   ));
-  const go = (name) => screen.act(() => container.navigate(name));
+  const go = (name, params) => screen.act(() => container.navigate(name, params));
   await go('Chat');
   await screen.act(() => openCall(container));
   return { app, container, go, routes: () => container.getRootState().routes.map((r) => r.name) };
@@ -61,4 +63,23 @@ test('the call bar goes back to the call screen that is already there', async ()
   await go('NovoGrupo');
   await screen.act(() => openCall(container));
   expect(routes()).toEqual(['Inicio', 'Chat', 'Chamada']);
+});
+
+const biaShares = { screens: [{ id: 'bia', user: bia, url: 'tela-de-bia' }] };
+
+test('a call that ends while a screen is watched closes both', async () => {
+  const { app, go, routes } = await open();
+  await screen.act(() => app.callIs(biaShares));
+  await go('Tela', { id: 'bia' });
+  await screen.act(() => app.callIs({ phase: 'idle', kind: null, entity: null, people: [], screens: [] }));
+  expect(routes()).toEqual(['Inicio', 'Chat']);
+});
+
+test('a screen that is no longer shared closes only its own view', async () => {
+  const { app, go, routes } = await open();
+  await screen.act(() => app.callIs(biaShares));
+  await go('Tela', { id: 'bia' });
+  await go('NovoGrupo');
+  await screen.act(() => app.callIs({ screens: [] }));
+  expect(routes()).toEqual(['Inicio', 'Chat', 'Chamada', 'NovoGrupo']);
 });

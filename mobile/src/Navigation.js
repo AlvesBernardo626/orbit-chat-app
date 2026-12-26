@@ -22,6 +22,7 @@ import { ImageScreen } from './screens/ImageScreen';
 import { NewCodeScreen } from './screens/NewCodeScreen';
 import { NewGroupScreen } from './screens/NewGroupScreen';
 import { PersonScreen } from './screens/PersonScreen';
+import { WatchScreen } from './screens/WatchScreen';
 import { YouScreen } from './screens/YouScreen';
 import { useApp } from './state/AppContext';
 import { tabBadges } from './state/conversations';
@@ -70,7 +71,7 @@ function Home() {
 export function Navigation() {
   const container = useNavigationContainerRef();
   const [onCallScreen, setOnCallScreen] = useState(false);
-  const look = useCallback(() => setOnCallScreen(container.getCurrentRoute()?.name === 'Chamada'), [container]);
+  const look = useCallback(() => setOnCallScreen(['Chamada', 'Tela'].includes(container.getCurrentRoute()?.name)), [container]);
   const showCall = () => openCall(container);
   useEffect(() => { askNotificationsOnce(NativeOrbitPrefs).catch(() => {}); }, []);
   return (
@@ -92,6 +93,7 @@ function Screens({ container, onChange }) {
         <Stack.Screen name="Inicio" component={Home} />
         <Stack.Screen name="Chat" component={ChatScreen} />
         <Stack.Screen name="Chamada" component={CallScreen} />
+        <Stack.Screen name="Tela" component={WatchScreen} options={{ animation: 'fade', statusBarHidden: true, navigationBarHidden: true }} />
         <Stack.Screen name="AdicionarAmigo" component={AddFriendScreen} />
         <Stack.Screen name="Pessoa" component={PersonScreen} />
         <Stack.Screen name="NovoGrupo" component={NewGroupScreen} />
