@@ -28,7 +28,7 @@ function fakeStore(initial, actions) {
 }
 
 /** Everything a screen needs, with invented people and conversations. */
-export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given, call = {}, alert = {}, missing = [] } = {}) {
+export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given, call = {}, alert = {}, missing = [], update = {} } = {}) {
   const api = createFakeApi();
   const listeners = {};
   api.socket.on = (event, handler) => { listeners[event] = handler; };
@@ -53,14 +53,17 @@ export function createFakeApp({ friends = [], groups = [], incoming = [], outgoi
     getMissing: jest.fn(async () => missing), openSetting: jest.fn(),
     shown: jest.fn(() => alerts.set({ ...alerts.get(), show: null })),
   });
+  const updates = fakeStore({ phase: 'none', asking: false, version: null, size: 0, progress: 0, problem: null, ...update }, {
+    ...Object.fromEntries(['check', 'accept', 'later', 'show'].map((name) => [name, jest.fn()])),
+  });
   const session = { getToken: () => 'token', logout: jest.fn(), createRecoveryCode: jest.fn(async () => {}) };
   const composer = createComposerStore({ chat, upload });
   const navigation = { navigate: jest.fn(), goBack: jest.fn(), dispatch: jest.fn(), replace: jest.fn(), popToTop: jest.fn(), popTo: jest.fn(), setOptions: jest.fn() };
   const wrap = (element) => (
-    <AppContext.Provider value={{ api, account, chat, session, composer, calls, alerts }}>{element}</AppContext.Provider>
+    <AppContext.Provider value={{ api, account, chat, session, composer, calls, alerts, updates }}>{element}</AppContext.Provider>
   );
   return {
-    api, account, chat, session, composer, navigation, calls, alerts, wrap,
+    api, account, chat, session, composer, navigation, calls, alerts, updates, wrap,
     callIs: (patch) => calls.set({ ...calls.get(), ...patch }),
     loseConnection: () => { api.socket.connected = false; listeners.disconnect(); },
     screen: (Screen, params) => wrap(<Screen navigation={navigation} route={{ params }} />),

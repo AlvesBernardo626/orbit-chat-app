@@ -3,10 +3,11 @@ import { AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { io } from 'socket.io-client';
 import { createApi } from '@shared/api';
-import { SERVER_URL } from '@server';
+import { RELEASES_URL, SERVER_URL } from '@server';
 import NativeOrbitAlerts from '../specs/NativeOrbitAlerts';
 import NativeOrbitCalls from '../specs/NativeOrbitCalls';
 import NativeOrbitPrefs from '../specs/NativeOrbitPrefs';
+import NativeOrbitUpdates from '../specs/NativeOrbitUpdates';
 import { notify } from './components/Notice';
 import { createCallPlatform } from './platform/calls';
 import { uploadFile } from './platform/files';
@@ -27,4 +28,5 @@ export const services = createServices({
   share, shareChoice: createShareChoice(NativeOrbitPrefs, NetInfo),
   callPlatform: createCallPlatform(NativeOrbitPrefs, share), native: NativeOrbitCalls, prefs: NativeOrbitPrefs,
   nativeAlerts: NativeOrbitAlerts, appState: AppState, serverUrl: SERVER_URL,
+  nativeUpdates: NativeOrbitUpdates, fetch, releasesUrl: RELEASES_URL,
 });

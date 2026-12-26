@@ -21,9 +21,10 @@ const STATUSES = [
 ];
 
 export function YouScreen({ navigation }) {
-  const { account, session } = useApp();
+  const { account, session, calls, updates } = useApp();
   const { me } = useStore(account);
   const missing = useMissing();
+  const update = useStore(updates);
   if (!me) return null;
 
   const setStatus = (status) => account.setStatus(status).catch(() => notify('Não foi possível atualizar o status'));
@@ -46,7 +47,13 @@ export function YouScreen({ navigation }) {
     onConfirm: session.logout,
   });
 
+  function showUpdate() {
+    updates.show();
+    if (calls.get().phase !== 'idle') notify('A atualização aparece quando a chamada acabar');
+  }
+
   const rows = [
+    update.phase !== 'none' && { icon: 'download', label: `Atualizar para ${update.version}`, onPress: showUpdate },
     {
       icon: 'phone', label: 'Receber chamadas', attention: missing?.length ? 'falta permitir algo' : null,
       onPress: () => navigation.navigate('ReceberChamadas'),

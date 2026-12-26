@@ -129,9 +129,11 @@ async function reopenTunnel() {
   throw new Error('o celular perdeu o caminho até este computador');
 }
 
+const startApp = () => shell(`am start -n ${APP}/${CODE}.MainActivity`);
+
 async function openPhone() {
   await openTunnel();
-  await adb('install', '-r', APK);
+  await adb('install', '-r', '-d', APK); // -d: over the later one phoneUpdate.js leaves
   // Only this app, only for these checks: what a person would answer to it.
   for (const permission of ['RECORD_AUDIO', 'POST_NOTIFICATIONS']) {
     await shell(`pm grant ${APP} android.permission.${permission}`).catch(() => {}); // older versions have no such permission
@@ -139,7 +141,8 @@ async function openPhone() {
   await shell('input keyevent 224'); // the screen may have gone off by now
   await sleep(500);
   if ((await shell('dumpsys window')).includes('isKeyguardShowing=true')) throw new Error('desbloqueie o celular');
-  await shell(`am force-stop ${APP}; am start -n ${APP}/${CODE}.MainActivity`);
+  await shell(`am force-stop ${APP}`);
+  await startApp();
   await sleep(3000);
   // The login left by another run is refused by this new server.
   await type('Nome de usuário', 'ana');
@@ -289,6 +292,6 @@ async function closePhone() {
 }
 
 module.exports = {
-  APP, PORT, shell, findPhone, openPhone, closePhone, reopenTunnel, orbitInFront, findColor, tapInCall, screen, onPhone, tap, recording,
+  APP, PORT, adb, shell, findPhone, openPhone, startApp, closePhone, reopenTunnel, orbitInFront, findColor, tapInCall, screen, onPhone, tap, recording,
   pressNotification, shareFromPhone, killApp, lockPhone, notifications, sendAlert,
 };

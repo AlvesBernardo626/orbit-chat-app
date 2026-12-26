@@ -7,12 +7,15 @@ import { createAccountStore } from './accountStore';
 import { createAlertStore } from './alertStore';
 import { createCallStore } from './callStore';
 import { createComposerStore } from './composerStore';
+import { createUpdateStore } from './updateStore';
 import { createSession } from './session';
 
 /** callPlatform, native, prefs, askMicrophone, share, shareChoice: this phone's
- * part of a call. nativeAlerts, appState, serverUrl: of what happens around it. */
+ * part of a call. nativeAlerts, appState, serverUrl: of what happens around it.
+ * nativeUpdates, fetch, releasesUrl: of new versions. */
 export function createServices({
   api, store, uploadFile, callPlatform, native, prefs, askMicrophone, share, shareChoice, notify, nativeAlerts, appState, serverUrl,
+  nativeUpdates, fetch, releasesUrl,
 }) {
   const session = createSession({ ...api, store });
   const account = createAccountStore(api);
@@ -47,5 +50,6 @@ export function createServices({
   // After what is above, so that whoever is signed in is known by then.
   watchBackground({ emit: api.emit, appState, calls, session });
   const alerts = createAlertStore({ emit: api.emit, native: nativeAlerts, calls, session, appState, notify, serverUrl });
-  return { api, session, account, chat, composer, calls, alerts };
+  const updates = createUpdateStore({ native: nativeUpdates, fetch, calls, prefs, appState, releasesUrl });
+  return { api, session, account, chat, composer, calls, alerts, updates };
 }

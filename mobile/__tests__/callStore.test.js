@@ -3,6 +3,7 @@ import { createCallStore } from '../src/state/callStore';
 import { createServices } from '../src/state/createServices';
 import { createFakeApi } from './helpers/fakeApi';
 import { createFakeAlerts, createFakeAppState } from './helpers/fakeAlerts';
+import { createFakeUpdates } from './helpers/fakeUpdates';
 import { createFakeNative, createFakePrefs } from './helpers/fakeCalls';
 import { createPlatforms, FakeStream, FakeTrack, settle } from '../../test/helpers/fakeRtc';
 
@@ -455,7 +456,7 @@ test('signing out or losing the session hangs up before leaving', async () => {
     const [{ platform }] = createPlatforms('ana');
     const native = createFakeNative();
     const services = createServices({
-      nativeAlerts: createFakeAlerts(), appState: createFakeAppState(),
+      nativeUpdates: createFakeUpdates(), nativeAlerts: createFakeAlerts(), appState: createFakeAppState(),
       api, uploadFile: jest.fn(), native, prefs: createFakePrefs(), callPlatform: platform,
       askMicrophone: async () => true, notify: jest.fn(),
       store: { load: async () => 'guardado', save: async () => {}, clear: async () => {} },
@@ -482,7 +483,7 @@ test('coming back to the server asks for a new connection with fresh servers', a
   const { RTCPeerConnection } = platform.rtc;
   platform.rtc.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super(c); configs.push(c); } };
   const services = createServices({
-    nativeAlerts: createFakeAlerts(), appState: createFakeAppState(),
+    nativeUpdates: createFakeUpdates(), nativeAlerts: createFakeAlerts(), appState: createFakeAppState(),
     api, uploadFile: jest.fn(), native: createFakeNative(), prefs: createFakePrefs(), callPlatform: platform,
     askMicrophone: async () => true, notify: jest.fn(),
     store: { load: async () => 'guardado', save: async () => {}, clear: async () => {} },

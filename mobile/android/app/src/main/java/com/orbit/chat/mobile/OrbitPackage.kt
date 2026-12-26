@@ -15,11 +15,14 @@ class OrbitPackage : BaseReactPackage() {
       OrbitDownloads.NAME -> OrbitDownloads(reactContext)
       OrbitImages.NAME -> OrbitImages(reactContext)
       OrbitPrefs.NAME -> OrbitPrefs(reactContext)
+      OrbitUpdates.NAME -> OrbitUpdates(reactContext)
       else -> null
     }
 
   override fun getReactModuleInfoProvider() = ReactModuleInfoProvider {
-    listOf(OrbitAlerts.NAME, OrbitCalls.NAME, OrbitDownloads.NAME, OrbitImages.NAME, OrbitPrefs.NAME).associateWith { name ->
+    listOf(
+      OrbitAlerts.NAME, OrbitCalls.NAME, OrbitDownloads.NAME, OrbitImages.NAME, OrbitPrefs.NAME, OrbitUpdates.NAME,
+    ).associateWith { name ->
       ReactModuleInfo(
         name = name,
         className = name,
