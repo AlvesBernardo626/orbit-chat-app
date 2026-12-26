@@ -10,45 +10,14 @@ const PORT = 4732; // the only local port the app's content policy allows
 process.env.ORBIT_SERVER_URL = `http://localhost:${PORT}`;
 
 require('../helpers/fakeMongo');
-const { connect, call, register } = require('../helpers/server');
 const { startServer } = require('../../server/index');
+const { createAccounts, exposeCalls } = require('./people');
 const { createWindows, sleep } = require('./windows');
 
 const DEADLINE_MS = 150000;
 const NAMES = ['ana', 'bia', 'caio'];
 const OLD_APP = process.env.ORBIT_OLD_APP;
 const { openWindow, closeAll } = createWindows('call', [...NAMES, 'ana (2)']);
-
-// What the checks below use inside each window.
-async function exposeCalls({ run, base }) {
-  await run(`(async () => {
-    const base = ${JSON.stringify(base)};
-    const services = await import(base + 'services.js');
-    window.one = services.callManager;
-    window.many = services.groupCallManager;
-    window.calls = services.calls;
-    window.net = services.socket;
-    window.says = (text) => document.body.innerText.includes(text);
-    const received = async (pc, kind) => {
-      let bytes = 0;
-      (await pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === kind) bytes += s.bytesReceived; });
-      return bytes;
-    };
-    window.flows = async (pc, kind) => {
-      const before = await received(pc, kind);
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      return (await received(pc, kind)) > before;
-    };
-    window.hearsEveryone = async (count) => {
-      const peers = [...many.peers.values()];
-      if (peers.length !== count) return false;
-      for (const { pc } of peers) {
-        if (pc.connectionState !== 'connected' || !(await flows(pc, 'audio'))) return false;
-      }
-      return true;
-    };
-  })()`);
-}
 
 async function dropServerConnection(window) {
   await window.run('net.io.engine.close(); 1');
@@ -74,24 +43,6 @@ function shareSettings(window, manager, pc) {
     return { frameRate: track.getSettings().frameRate, height: track.getSettings().height,
       bitrate: params.encodings[0].maxBitrate, hasAudio: stream.getAudioTracks().length > 0 };
   })()`);
-}
-
-async function createAccounts() {
-  const url = `http://127.0.0.1:${PORT}`;
-  const users = [];
-  for (const name of NAMES) {
-    const socket = connect(url);
-    users.push({ socket, ...await register(socket, name) });
-  }
-  const [ana, ...others] = users;
-  for (const other of others) {
-    const { target } = await call(ana.socket, 'friend:request', { username: other.user.username, tag: other.user.tag });
-    await call(other.socket, 'friend:respond', { friendshipId: target.friendshipId, accept: true });
-  }
-  const { group } = await call(ana.socket, 'group:create', { name: 'turma', memberIds: others.map((u) => u.user.id) });
-  const again = await call(connect(url), 'auth:login', { username: 'ana', password: 'senha-teste' });
-  users.forEach((u) => u.socket.disconnect());
-  return { users, group, anaAgain: again.token };
 }
 
 async function oneToOne(a, b, biaUser) {
@@ -212,7 +163,7 @@ async function twoDevices({ a, a2, b, c }, [ana, bia], group) {
 
 async function main() {
   await startServer('fake://calls', { port: PORT });
-  const { users, group, anaAgain } = await createAccounts();
+  const { users, group, anaAgain } = await createAccounts(PORT);
   const tokens = [...users.map((u) => u.token), anaAgain];
   const start = (index, app) => openWindow(index, tokens[index], exposeCalls, app);
   const only = process.argv[2];
