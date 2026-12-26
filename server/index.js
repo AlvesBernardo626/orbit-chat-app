@@ -102,7 +102,20 @@ async function startServer(mongoUri, {
     }
   });
 
+  app.post('/calls/decline', express.json({ limit: '1kb' }), async (req, res, next) => {
+    try {
+      const call = alerts.ticketFor(req.body.ticket);
+      if (!call) return res.status(404).end();
+      if (call.kind === 'direct') declineCall(call.userId, null, call.id);
+      else declineGroupCall(call.userId, call.id);
+      res.status(204).end();
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.use((err, req, res, next) => {
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'invalid_request' });
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'too_large' });
     if (err.type === 'request.aborted') return res.end();
     console.error(`[orbit] erro em ${req.method} ${req.path}:`, err);
@@ -130,7 +143,8 @@ async function startServer(mongoUri, {
    * frozen it, so what is sent there may only be seen much later. */
   const asleep = new Set();
   const awake = (userId) => [...(presence.get(userId) || [])].some((id) => !asleep.has(id));
-  const alerts = createAlerts({ push, db, awake });
+  const awakeDevice = (device) => [...(io.sockets.adapter.rooms.get(`device:${device}`) || [])].some((id) => !asleep.has(id));
+  const alerts = createAlerts({ push, db, awake, awakeDevice });
 
   function effectiveStatus(user) {
     if (!presence.has(user.id) || presence.get(user.id).size === 0) return 'offline';
@@ -189,6 +203,7 @@ async function startServer(mongoUri, {
   }
 
   const calls = createCallRegistry({
+    onRingOver: alerts.ringOver,
     // Someone talking may still hear the other side without the server, so
     // only a call that was ringing needs to be called off.
     onExpired: ({ from, to, answered }) => {
@@ -231,8 +246,21 @@ async function startServer(mongoUri, {
     });
   }
 
-  function onlineGroupMembers(group, excludeUserId) {
-    return group.members.filter((id) => id !== excludeUserId && presence.has(id) && presence.get(id).size > 0);
+  const callText = (caller, group) => (group ? `${caller.username} iniciou uma chamada em grupo` : 'Chamada de voz');
+
+  /** Says no to a 1:1 call on every device of whoever was called. */
+  function declineCall(userId, device, callerId) {
+    const call = calls.finish(userId, device, callerId);
+    if (!call) return;
+    notifyDevice(call.from.device, 'call:declined', { from: userId });
+    notify(userId, 'call:cancelled', { from: callerId, reason: 'declined' });
+  }
+
+  // An empty list is what every version of the app takes as "stop ringing".
+  function declineGroupCall(userId, groupId) {
+    calls.stopGroupRing(groupId, userId);
+    notify(userId, 'call:group-roster', { groupId, participantIds: [] });
+    notify(userId, 'call:group-roster', { groupId, participantIds: activeCallMemberIds(groupId) });
   }
 
   // Mentions are only kept for people who can actually see the message.
@@ -657,10 +685,13 @@ async function startServer(mongoUri, {
       if (!socket.connected) return;
       if (!makeRoom()) return ack({ error: 'in_call_elsewhere' });
       calls.join(groupId, currentUserId, device, socket.id);
-      onlineGroupMembers(group, currentUserId).filter((id) => !calls.busy(id)).forEach((id) => {
+      const free = group.members.filter((id) => id !== currentUserId && !calls.busy(id));
+      calls.ringGroup(groupId, currentUserId, free);
+      free.forEach((id) => {
         notify(id, 'call:group-incoming', {
           group: { ...groupPayload, activeCallMemberIds: activeCallMemberIds(groupId) }, from: publicUser(caller),
         });
+        alerts.ring({ userId: id, kind: 'group', id: groupId, title: group.name, text: callText(caller, group) });
       });
       await broadcastGroupCallRoster(groupId);
       ack({ ok: true });
@@ -687,6 +718,7 @@ async function startServer(mongoUri, {
     handleCall('call:group-decline', async ({ groupId }, ack) => {
       if (!currentUserId) return ack({ error: 'unauthorized' });
       if (!(await db.isGroupMember(groupId, currentUserId))) return ack({ error: 'not_member' });
+      calls.stopGroupRing(groupId, currentUserId, device);
       stopRingingElsewhere(groupId);
       toOwnDevices('call:group-roster', { groupId, participantIds: activeCallMemberIds(groupId) });
       ack({ ok: true });
@@ -741,10 +773,31 @@ async function startServer(mongoUri, {
       if (!socket.connected) return;
       if (!makeRoom()) return ack({ error: 'in_call_elsewhere' });
       if (calls.busy(to)) return ack({ error: 'busy' });
-      if (!presence.get(to)?.size) return ack({ error: 'offline' });
-      calls.invite({ userId: currentUserId, device }, to);
+      const connected = !!presence.get(to)?.size;
+      if (!connected && !push.enabled) return ack({ error: 'offline' });
+      const call = calls.invite({ userId: currentUserId, device }, to);
       notify(to, 'call:incoming', publicUser(caller));
-      ack({ ok: true });
+      const reached = alerts.ring({ userId: to, kind: 'direct', id: currentUserId, title: caller.username, text: callText(caller) });
+      if (connected) return ack({ ok: true });
+      // Not waited for here: giving up has to work meanwhile.
+      reached.then((any) => ack(!any && calls.withdraw(call) ? { error: 'offline' } : { ok: true }));
+    });
+
+    /** For an app just opened from the notification of a call: tells it about
+     * the call again, if it is still ringing. */
+    handleCall('call:pending', async (_payload, ack) => {
+      if (!currentUserId) return ack({ error: 'unauthorized' });
+      const ringing = calls.ringingFor(currentUserId);
+      if (!ringing) return ack({ ringing: false });
+      const [caller, group] = await Promise.all([
+        db.getUserById(ringing.fromId), ringing.kind === 'group' ? db.getGroupById(ringing.id).then(publicGroup) : null,
+      ]);
+      const now = calls.ringingFor(currentUserId);
+      if (now?.kind !== ringing.kind || now.id !== ringing.id) return ack({ ringing: false });
+      const from = publicUser(caller);
+      const [event, payload] = group ? ['call:group-incoming', { group, from }] : ['call:incoming', from];
+      socket.emit(event, isLight(socket) ? toLight(payload) : payload);
+      ack({ ringing: true });
     });
 
     handleCall('call:accept', (payload, ack) => {

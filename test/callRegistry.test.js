@@ -90,3 +90,42 @@ test('leaving the group call follows the socket that joined, not an older one', 
   assert.deepEqual(calls.dropSocket('new'), [{ groupId: 'g', userId: 'ana' }]);
   assert.deepEqual(calls.participants('g'), []);
 });
+
+test('a group rings each person until they join, decline, get into another call or 45 seconds pass', () => {
+  const over = [];
+  calls = createCallRegistry({ onExpired() {}, onRingOver: (ring) => over.push(ring) });
+  const start = () => { calls.join('g', 'ana', 'ana-pc', 's1'); calls.ringGroup('g', 'ana', ['bia', 'caio']); };
+  start();
+  assert.deepEqual(calls.ringingFor('bia'), { kind: 'group', id: 'g', fromId: 'ana' });
+  assert.equal(calls.ringingFor('ana'), null);
+  calls.join('g', 'bia', 'bia-pc', 's2');
+  assert.equal(calls.ringingFor('bia'), null);
+  calls.stopGroupRing('g', 'caio');
+  assert.deepEqual(over, [
+    { userId: 'bia', kind: 'group', id: 'g', device: 'bia-pc' },
+    { userId: 'caio', kind: 'group', id: 'g', device: undefined },
+  ]);
+  calls.closeGroup('g');
+
+  start();
+  mock.timers.tick(44999);
+  assert.ok(calls.ringingFor('bia'));
+  over.length = 0;
+  mock.timers.tick(1);
+  assert.equal(calls.ringingFor('bia'), null);
+  assert.deepEqual(over, []); // phones stop by themselves by then
+});
+
+test('a 1:1 call says when it stops ringing, once', () => {
+  const over = [];
+  calls = createCallRegistry({ onExpired() {}, onRingOver: (ring) => over.push(ring) });
+  calls.invite(ana, 'bia');
+  assert.deepEqual(calls.ringingFor('bia'), { kind: 'direct', id: 'ana', fromId: 'ana' });
+  calls.answer('bia', 'bia-pc', 'ana');
+  calls.finish('ana', 'ana-pc', 'bia');
+  assert.deepEqual(over, [{ userId: 'bia', kind: 'direct', id: 'ana', device: 'bia-pc' }]);
+  calls.invite(ana, 'bia');
+  mock.timers.tick(60000);
+  assert.deepEqual(over.at(-1), { userId: 'bia', kind: 'direct', id: 'ana', device: undefined });
+  assert.equal(over.length, 2);
+});

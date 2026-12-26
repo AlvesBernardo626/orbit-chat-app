@@ -2,13 +2,20 @@
 // session, so it stays the same through reconnections. Kept in memory: after
 // a restart calls go on between the apps, but nobody here knows about them.
 
-/** @param onExpired called with a 1:1 call that ran out of time */
-function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 }) {
+/** @param onExpired called with a 1:1 call that ran out of time
+ * @param onRingOver called with { userId, kind, id, device } when a call no
+ * longer rings for someone, `device` being the one that took it. Not called
+ * for a group that nobody answered in time: phones stop by themselves. */
+function createCallRegistry({
+  onExpired, onRingOver = () => {}, ringLimitMs = 60000, groupRingMs = 45000, graceMs = 35000,
+}) {
   /** userId -> the 1:1 call they are in: { from: { userId, device },
    * to: { userId, device }, answered }. While it rings `to.device` is null. */
   const direct = new Map();
   /** groupId -> Map<userId, { device, socketId }> */
   const groups = new Map();
+  /** groupId -> who is being called to it: { fromId, waiting: Set<userId>, timer } */
+  const groupRings = new Map();
   /** device -> timer, for those that lost their connection during a call */
   const missing = new Map();
   const ringTimers = new Map(); // call -> timer
@@ -20,11 +27,36 @@ function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 })
   };
   const sides = (call, userId) => (call.from.userId === userId ? [call.from, call.to] : [call.to, call.from]);
 
+  const directRingOver = ({ from, to }, device) => (
+    onRingOver({ userId: to.userId, kind: 'direct', id: from.userId, device }));
+
+  function stopGroupRing(groupId, userId, device) {
+    const ring = groupRings.get(groupId);
+    if (!ring?.waiting.delete(userId)) return;
+    if (!ring.waiting.size) endGroupRing(groupId);
+    onRingOver({ userId, kind: 'group', id: groupId, device });
+  }
+
+  function endGroupRing(groupId) {
+    clearTimeout(groupRings.get(groupId)?.timer);
+    groupRings.delete(groupId);
+  }
+
+  function stopWholeGroupRing(groupId) {
+    [...(groupRings.get(groupId)?.waiting || [])].forEach((userId) => stopGroupRing(groupId, userId));
+  }
+
+  /** Whoever gets into a call is no longer called to any group. */
+  function stopGroupRings(userId, device) {
+    [...groupRings.keys()].forEach((groupId) => stopGroupRing(groupId, userId, device));
+  }
+
   function forget(call) {
     clearTimeout(ringTimers.get(call));
     ringTimers.delete(call);
     direct.delete(call.from.userId);
     direct.delete(call.to.userId);
+    if (!call.answered) directRingOver(call);
   }
 
   function expire(call) {
@@ -51,7 +83,9 @@ function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 })
   function remove(groupId, userId) {
     const people = groups.get(groupId);
     people.delete(userId);
-    if (people.size === 0) groups.delete(groupId);
+    if (people.size > 0) return;
+    groups.delete(groupId);
+    stopWholeGroupRing(groupId);
   }
 
   return {
@@ -88,7 +122,29 @@ function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 })
       direct.set(from.userId, call);
       direct.set(toId, call);
       ringTimers.set(call, later(() => expire(call), ringLimitMs));
+      stopGroupRings(from.userId, from.device);
       return call;
+    },
+
+    /** Takes back an invitation that could not be delivered, if it is still that. */
+    withdraw(call) {
+      if (direct.get(call.from.userId) !== call || call.answered) return false;
+      forget(call);
+      return true;
+    },
+
+    ringGroup(groupId, fromId, userIds) {
+      endGroupRing(groupId);
+      groupRings.set(groupId, { fromId, waiting: new Set(userIds), timer: later(() => endGroupRing(groupId), groupRingMs) });
+    },
+    stopGroupRing,
+
+    /** The call waiting for this person's answer: { kind, id, fromId } or null. */
+    ringingFor(userId) {
+      const call = direct.get(userId);
+      if (call) return !call.answered && call.to.userId === userId ? { kind: 'direct', id: call.from.userId, fromId: call.from.userId } : null;
+      const [groupId, ring] = [...groupRings].find(([, { waiting }]) => waiting.has(userId)) || [];
+      return ring ? { kind: 'group', id: groupId, fromId: ring.fromId } : null;
     },
 
     /** Only the first device to answer gets the call; the others get null. */
@@ -99,6 +155,8 @@ function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 })
       ringTimers.delete(call);
       call.to.device = device;
       call.answered = true;
+      directRingOver(call, device);
+      stopGroupRings(userId, device);
       return call;
     },
 
@@ -124,6 +182,7 @@ function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 })
     join(groupId, userId, device, socketId) {
       if (!groups.has(groupId)) groups.set(groupId, new Map());
       groups.get(groupId).set(userId, { device, socketId });
+      stopGroupRings(userId, device);
     },
 
     leave(groupId, userId, device) {
@@ -132,7 +191,10 @@ function createCallRegistry({ onExpired, ringLimitMs = 60000, graceMs = 35000 })
       return true;
     },
 
-    closeGroup: (groupId) => groups.delete(groupId),
+    closeGroup(groupId) {
+      groups.delete(groupId);
+      stopWholeGroupRing(groupId);
+    },
 
     participants: (groupId) => [...(groups.get(groupId) || [])].map(([userId, { device }]) => ({ userId, device })),
 
