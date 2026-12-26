@@ -10,10 +10,11 @@ import { NoticeHost } from './Notice';
 
 /** Someone is calling: covers whatever is open until it is answered or not. */
 export function IncomingCall({ onAnswered }) {
-  const { calls } = useApp();
+  const { calls, alerts } = useApp();
   const { phase, entity, from } = useStore(calls);
   const { top, bottom } = useSafeAreaInsets();
-  const ringing = phase === 'ringing';
+  const { answering } = useStore(alerts); // from its notification
+  const ringing = phase === 'ringing' && !answering;
   useEffect(() => { if (ringing) Keyboard.dismiss(); }, [ringing]);
   if (!ringing) return null;
 

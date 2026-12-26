@@ -10,7 +10,7 @@ const NONE = { type: 'none', isConnected: false, details: null };
 
 function setup() {
   jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: () => {} });
-  const socket = { connected: true, connect: jest.fn() };
+  const socket = { connected: true, active: true, connect: jest.fn() };
   socket.disconnect = jest.fn(() => socket);
   reconnectSooner(socket);
   return { socket, network: NetInfo.addEventListener.mock.lastCall[0] };
@@ -47,5 +47,21 @@ test('the same network coming back only reconnects what fell', () => {
   network(NONE);
   socket.connected = false;
   network(wifi('10.0.0.2'));
+  expect(socket.connect).toHaveBeenCalledTimes(1);
+});
+
+test('a phone put to sleep only connects again when the person is back', () => {
+  const { socket, network } = setup();
+  const front = AppState.addEventListener.mock.lastCall[1];
+  network(wifi('10.0.0.2'));
+  // The server ended it, so socket.io does not try again by itself.
+  Object.assign(socket, { connected: false, active: false });
+  AppState.currentState = 'background';
+  network(MOBILE);
+  network(NONE);
+  network(MOBILE);
+  expect(socket.connect).not.toHaveBeenCalled();
+  AppState.currentState = 'active';
+  front('active');
   expect(socket.connect).toHaveBeenCalledTimes(1);
 });

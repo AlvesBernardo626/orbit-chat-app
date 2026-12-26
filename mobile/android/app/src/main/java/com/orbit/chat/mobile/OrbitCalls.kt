@@ -1,23 +1,21 @@
 package com.orbit.chat.mobile
 
 import android.annotation.SuppressLint
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
 import android.os.PowerManager
 import android.view.WindowManager
-import androidx.core.app.NotificationCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.UiThreadUtil
-import com.facebook.react.common.LifecycleState
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
+import com.orbit.chat.mobile.push.IncomingCall
+import com.orbit.chat.mobile.push.IncomingCalls
 
 /** What a call needs from the phone besides the connection itself. */
 class OrbitCalls(private val context: ReactApplicationContext) :
-  NativeOrbitCallsSpec(context), OrbitCallService.Listener {
+  NativeOrbitCallsSpec(context), OrbitCallService.Listener, IncomingCalls.App {
 
   private val ringer = CallRinger(context)
   private val audio = CallAudio(
@@ -89,36 +87,20 @@ class OrbitCalls(private val context: ReactApplicationContext) :
 
   override fun onAction(action: String) = emitOnAction(action)
 
-  override fun ring(title: String, text: String) = onMain {
+  override fun ring(title: String, text: String, kind: String, id: String) = onMain {
     ringing = true
     stayAwake()
-    ringer.start()
-    if (context.lifecycleState != LifecycleState.RESUMED) {
-      notifications.createNotificationChannel(
-        NotificationChannel(INCOMING, "Chamadas recebidas", NotificationManager.IMPORTANCE_HIGH).apply {
-          setSound(null, null) // the ringer takes care of both
-          enableVibration(false)
-        },
-      )
-      notifications.notify(
-        INCOMING_ID,
-        NotificationCompat.Builder(context, INCOMING)
-          .setSmallIcon(R.drawable.ic_notification)
-          .setContentTitle(title)
-          .setContentText(text)
-          .setCategory(NotificationCompat.CATEGORY_CALL)
-          .setPriority(NotificationCompat.PRIORITY_HIGH)
-          .setOngoing(true)
-          .setContentIntent(OrbitCallService.openApp(context))
-          .build(),
-      )
-    }
+    if (!IncomingCalls.ring(context, IncomingCall(kind, id, title, text), this)) ringer.start()
   }
 
-  override fun stopRinging() = onMain {
+  override fun onDecline() = emitOnAction("hangUp")
+
+  override fun stopRinging() = onMain { endRinging() }
+
+  private fun endRinging() {
     ringing = false
     ringer.stop()
-    notifications.cancel(INCOMING_ID)
+    IncomingCalls.stop(context)
     stayAwake()
   }
 
@@ -127,8 +109,6 @@ class OrbitCalls(private val context: ReactApplicationContext) :
     if (on) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     else window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
-
-  private val notifications get() = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
   /** React Native stops its timers when the app leaves the screen, unless a
    * task like this is running; calls depend on them to notice lost
@@ -149,9 +129,7 @@ class OrbitCalls(private val context: ReactApplicationContext) :
 
   override fun invalidate() {
     onMain {
-      ringing = false
-      ringer.stop()
-      notifications.cancel(INCOMING_ID)
+      if (ringing) endRinging()
       end()
     }
     super.invalidate()
@@ -163,7 +141,5 @@ class OrbitCalls(private val context: ReactApplicationContext) :
 
   companion object {
     const val NAME = "OrbitCalls"
-    private const val INCOMING = "incoming"
-    private const val INCOMING_ID = 72
   }
 }

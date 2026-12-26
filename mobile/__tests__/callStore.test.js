@@ -2,6 +2,7 @@ import { createCalls } from '@shared/calls';
 import { createCallStore } from '../src/state/callStore';
 import { createServices } from '../src/state/createServices';
 import { createFakeApi } from './helpers/fakeApi';
+import { createFakeAlerts, createFakeAppState } from './helpers/fakeAlerts';
 import { createFakeNative, createFakePrefs } from './helpers/fakeCalls';
 import { createPlatforms, FakeStream, FakeTrack, settle } from '../../test/helpers/fakeRtc';
 
@@ -114,7 +115,7 @@ test('ringing plays until answered, declined, cancelled or answered elsewhere', 
   const ringing = async () => {
     await bia.direct.startCall(ANA);
     expect(store.get()).toMatchObject({ kind: 'direct', phase: 'ringing', entity: { id: 'bia' } });
-    expect(native.log.at(-1)).toEqual(['ring', 'bia', 'Chamada de voz']);
+    expect(native.log.at(-1)).toEqual(['ring', 'bia', 'Chamada de voz', 'direct', 'bia']);
   };
   const endings = [
     () => store.accept(),
@@ -148,13 +149,26 @@ test('a call cancelled while Android asks about the microphone is not answered',
   expect(phone.sent).toEqual([]);
 });
 
+test('a call being answered from its notification does not ring again', async () => {
+  const { store, bia, did } = setup();
+  store.setQuiet(true);
+  await bia.direct.startCall(ANA);
+  expect(store.get().phase).toBe('ringing');
+  expect(did('ring')).toEqual([]);
+  store.setQuiet(false); // it could not be answered after all
+  expect(did('ring')).toHaveLength(1);
+  store.decline();
+  store.setQuiet(false);
+  expect(did('ring')).toHaveLength(1);
+});
+
 test('a group rings with its name and who called', async () => {
   const { store, native, caio } = setup();
   caio.group.startGroupCall(GROUP);
   await settle();
   // The server sends the group as it is; the pretend one only sends its id.
   expect(store.get()).toMatchObject({ kind: 'group', phase: 'ringing', entity: { name: 'turma' }, from: { id: 'caio' } });
-  expect(native.log.at(-1)).toEqual(['ring', 'turma', 'caio iniciou uma chamada em grupo']);
+  expect(native.log.at(-1)).toEqual(['ring', 'turma', 'caio iniciou uma chamada em grupo', 'group', 'g1']);
   await store.accept();
   await settle();
   expect(store.get().people.map((p) => p.id)).toEqual(['ana', 'caio']);
@@ -441,6 +455,7 @@ test('signing out or losing the session hangs up before leaving', async () => {
     const [{ platform }] = createPlatforms('ana');
     const native = createFakeNative();
     const services = createServices({
+      nativeAlerts: createFakeAlerts(), appState: createFakeAppState(),
       api, uploadFile: jest.fn(), native, prefs: createFakePrefs(), callPlatform: platform,
       askMicrophone: async () => true, notify: jest.fn(),
       store: { load: async () => 'guardado', save: async () => {}, clear: async () => {} },
@@ -467,6 +482,7 @@ test('coming back to the server asks for a new connection with fresh servers', a
   const { RTCPeerConnection } = platform.rtc;
   platform.rtc.RTCPeerConnection = class extends RTCPeerConnection { constructor(c) { super(c); configs.push(c); } };
   const services = createServices({
+    nativeAlerts: createFakeAlerts(), appState: createFakeAppState(),
     api, uploadFile: jest.fn(), native: createFakeNative(), prefs: createFakePrefs(), callPlatform: platform,
     askMicrophone: async () => true, notify: jest.fn(),
     store: { load: async () => 'guardado', save: async () => {}, clear: async () => {} },

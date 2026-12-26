@@ -2,14 +2,18 @@
 import { createCalls } from '@shared/calls';
 import { createChatStore } from '@shared/chatStore';
 import { createIceServers } from '@shared/iceServers';
+import { watchBackground } from '../platform/background';
 import { createAccountStore } from './accountStore';
+import { createAlertStore } from './alertStore';
 import { createCallStore } from './callStore';
 import { createComposerStore } from './composerStore';
 import { createSession } from './session';
 
 /** callPlatform, native, prefs, askMicrophone, share, shareChoice: this phone's
- * part of a call. */
-export function createServices({ api, store, uploadFile, callPlatform, native, prefs, askMicrophone, share, shareChoice, notify }) {
+ * part of a call. nativeAlerts, appState, serverUrl: of what happens around it. */
+export function createServices({
+  api, store, uploadFile, callPlatform, native, prefs, askMicrophone, share, shareChoice, notify, nativeAlerts, appState, serverUrl,
+}) {
   const session = createSession({ ...api, store });
   const account = createAccountStore(api);
   const chat = createChatStore({ emit: api.emit, on: api.on, getMyId: () => account.get().me?.id });
@@ -40,5 +44,8 @@ export function createServices({ api, store, uploadFile, callPlatform, native, p
     composer.reset();
     account.reset();
   });
-  return { api, session, account, chat, composer, calls };
+  // After what is above, so that whoever is signed in is known by then.
+  watchBackground({ emit: api.emit, appState, calls, session });
+  const alerts = createAlertStore({ emit: api.emit, native: nativeAlerts, calls, session, appState, notify, serverUrl });
+  return { api, session, account, chat, composer, calls, alerts };
 }

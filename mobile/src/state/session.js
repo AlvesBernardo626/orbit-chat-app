@@ -38,7 +38,11 @@ export function createSession({ connection, emit, socket, store, retryMs = 3000 
 
   async function start() {
     const saved = await store.load().catch(() => null);
-    if (!saved) { set({ phase: 'signedOut' }); return; }
+    if (!saved) {
+      signedOut.forEach((handler) => handler());
+      set({ phase: 'signedOut' });
+      return;
+    }
     // Only a refused session means asking for the password again; a server
     // that is failing for some other reason is worth waiting for.
     for (;;) {

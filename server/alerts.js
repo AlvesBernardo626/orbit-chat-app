@@ -71,7 +71,7 @@ function createAlerts({ push, db, awake, awakeDevice }) {
       if (!ring) return;
       quietly(async () => {
         const targets = (await ring.sent).filter((t) => t.device !== device);
-        await send(targets, { type: 'callOver', kind, id }, { ttlSeconds: CALL_TTL_S });
+        await send(targets, { type: 'callOver', kind, id, ticket: ring.ticket }, { ttlSeconds: CALL_TTL_S });
       });
     },
 

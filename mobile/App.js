@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { StatusBar, StyleSheet } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { LockedCover } from './src/components/LockedCover';
 import { NoticeHost } from './src/components/Notice';
 import { Navigation } from './src/Navigation';
 import { AuthScreens } from './src/screens/AuthScreens';
@@ -27,6 +28,7 @@ export default function App() {
       <StatusBar barStyle="light-content" />
       <AppContext.Provider value={services}>
         {screen ? <SafeAreaView style={styles.app}>{screen}</SafeAreaView> : <Navigation />}
+        <LockedCover />
         <NoticeHost />
       </AppContext.Provider>
     </SafeAreaProvider>

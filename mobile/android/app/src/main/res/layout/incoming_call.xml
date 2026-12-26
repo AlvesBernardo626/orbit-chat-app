@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/void_background" android:fitsSystemWindows="true" android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:gravity="center" android:orientation="vertical" android:paddingHorizontal="24dp">
+        <ImageView
+            android:layout_width="112dp" android:layout_height="112dp" android:layout_marginBottom="24dp"
+            android:importantForAccessibility="no" android:src="@drawable/ic_launcher_foreground" />
+        <TextView
+            android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:accessibilityHeading="true" android:ellipsize="end" android:gravity="center" android:maxLines="2"
+            android:textColor="@color/text" android:textSize="32sp" />
+        <TextView
+            android:id="@+id/text" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:gravity="center" android:textColor="@color/text_soft" android:textSize="17sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginBottom="48dp" android:orientation="horizontal" android:paddingHorizontal="24dp">
+        <LinearLayout
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:gravity="center" android:orientation="vertical">
+            <ImageButton
+                android:id="@+id/decline" android:layout_width="72dp" android:layout_height="72dp"
+                android:background="@drawable/round_danger" android:contentDescription="Recusar" android:src="@drawable/ic_hang_up" />
+            <TextView
+                android:id="@+id/decline_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:importantForAccessibility="no" android:text="Recusar"
+                android:textColor="@color/text_soft" android:textSize="15sp" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:gravity="center" android:orientation="vertical">
+            <ImageButton
+                android:id="@+id/answer" android:layout_width="72dp" android:layout_height="72dp"
+                android:background="@drawable/round_answer" android:contentDescription="Atender" android:src="@drawable/ic_answer" />
+            <TextView
+                android:id="@+id/answer_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:importantForAccessibility="no" android:text="Atender"
+                android:textColor="@color/text_soft" android:textSize="15sp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

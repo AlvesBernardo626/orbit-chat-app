@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -37,6 +38,31 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
       </activity>
+
+      <!-- MainActivity for our own notifications: see push/Openings.kt. -->
+      <activity-alias
+        android:name=".FromAlert"
+        android:targetActivity=".MainActivity"
+        android:exported="false" />
+
+      <activity
+        android:name=".push.IncomingCallActivity"
+        android:excludeFromRecents="true"
+        android:exported="false"
+        android:launchMode="singleInstance"
+        android:taskAffinity="" />
+      <receiver android:name=".push.DeclineReceiver" android:exported="false" />
+
+      <!-- Alerts while the app is closed. Google only hears of this phone
+           once someone is logged in: see OrbitAlerts.register. -->
+      <service android:name=".push.OrbitMessaging" android:exported="false">
+        <intent-filter>
+          <action android:name="com.google.firebase.MESSAGING_EVENT" />
+        </intent-filter>
+      </service>
+      <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
+      <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+      <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
 
       <!-- Keeps a call going with the screen off. -->
       <service

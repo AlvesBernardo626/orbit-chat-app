@@ -1,8 +1,10 @@
 // The phone app's single connection to the server, and what is built on it.
+import { AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { io } from 'socket.io-client';
 import { createApi } from '@shared/api';
 import { SERVER_URL } from '@server';
+import NativeOrbitAlerts from '../specs/NativeOrbitAlerts';
 import NativeOrbitCalls from '../specs/NativeOrbitCalls';
 import NativeOrbitPrefs from '../specs/NativeOrbitPrefs';
 import { notify } from './components/Notice';
@@ -24,4 +26,5 @@ export const services = createServices({
   api, store: secureStore, uploadFile, notify, askMicrophone,
   share, shareChoice: createShareChoice(NativeOrbitPrefs, NetInfo),
   callPlatform: createCallPlatform(NativeOrbitPrefs, share), native: NativeOrbitCalls, prefs: NativeOrbitPrefs,
+  nativeAlerts: NativeOrbitAlerts, appState: AppState, serverUrl: SERVER_URL,
 });

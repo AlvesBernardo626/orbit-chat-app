@@ -85,6 +85,27 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+/** What Google's plugin takes from google-services.json, a file that is not in
+ * this public repository. Without it the app has no alerts while closed. */
+def firebaseOf = { String applicationId ->
+    def file = file("google-services.json")
+    if (!file.exists()) return [:]
+    def json = new groovy.json.JsonSlurper().parse(file)
+    def client = json.client.find { it.client_info.android_client_info.package_name == applicationId }
+    if (client == null) throw new GradleException("google-services.json has no app named ${applicationId}")
+    return [
+        google_app_id: client.client_info.mobilesdk_app_id, google_api_key: client.api_key[0].current_key,
+        gcm_defaultSenderId: json.project_info.project_number, project_id: json.project_info.project_id,
+    ]
+}
+
+// The same ringtone as on the desktop.
+def ringtone = tasks.register("copyRingtone", Copy) {
+    from "../../../renderer/assets/ringtone.mp3"
+    into layout.buildDirectory.dir("generated/ringtone/raw")
+}
+preBuild.dependsOn(ringtone)
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -98,8 +119,8 @@ android {
         versionCode 1
         versionName "1.0"
     }
-    // The same ringtone as on the desktop.
-    sourceSets { main.assets.srcDirs += ["../../../renderer/assets"] }
+    buildFeatures { resValues true }
+    sourceSets { main.res.srcDirs += [layout.buildDirectory.dir("generated/ringtone").get().asFile] }
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -110,12 +131,15 @@ android {
     }
     buildTypes {
         debug {
+            applicationIdSuffix ".dev"
             signingConfig signingConfigs.debug
+            firebaseOf("com.orbit.chat.mobile.dev").each { name, value -> resValue "string", name, value }
         }
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
             signingConfig signingConfigs.debug
+            firebaseOf("com.orbit.chat.mobile").each { name, value -> resValue "string", name, value }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
@@ -125,6 +149,10 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+
+    // Alerts while the app is closed.
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     // Animated profile photos and images in conversations. Same version React Native uses.
     implementation("com.facebook.fresco:animated-gif:3.9.0")

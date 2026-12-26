@@ -10,6 +10,7 @@ import com.facebook.react.module.model.ReactModuleInfoProvider
 class OrbitPackage : BaseReactPackage() {
   override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? =
     when (name) {
+      OrbitAlerts.NAME -> OrbitAlerts(reactContext)
       OrbitCalls.NAME -> OrbitCalls(reactContext)
       OrbitDownloads.NAME -> OrbitDownloads(reactContext)
       OrbitImages.NAME -> OrbitImages(reactContext)
@@ -18,7 +19,7 @@ class OrbitPackage : BaseReactPackage() {
     }
 
   override fun getReactModuleInfoProvider() = ReactModuleInfoProvider {
-    listOf(OrbitCalls.NAME, OrbitDownloads.NAME, OrbitImages.NAME, OrbitPrefs.NAME).associateWith { name ->
+    listOf(OrbitAlerts.NAME, OrbitCalls.NAME, OrbitDownloads.NAME, OrbitImages.NAME, OrbitPrefs.NAME).associateWith { name ->
       ReactModuleInfo(
         name = name,
         className = name,

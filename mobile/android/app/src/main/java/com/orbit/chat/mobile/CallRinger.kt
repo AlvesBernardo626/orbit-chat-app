@@ -36,7 +36,7 @@ class CallRinger(private val context: Context) {
     player = ringing
     try {
       ringing.setAudioAttributes(attributes)
-      context.assets.openFd("ringtone.mp3").use { ringing.setDataSource(it) }
+      context.resources.openRawResourceFd(R.raw.ringtone).use { ringing.setDataSource(it) }
       ringing.isLooping = true
       ringing.prepare()
       ringing.start()

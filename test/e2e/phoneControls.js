@@ -8,7 +8,8 @@ const { promisify } = require('node:util');
 const { sleep } = require('./windows');
 
 const PORT = 4732; // the only local port the app's content policy allows
-const APP = 'com.orbit.chat.mobile';
+const APP = 'com.orbit.chat.mobile.dev'; // never the real Orbit, which may be there too
+const CODE = 'com.orbit.chat.mobile'; // where its classes are
 const APK = path.join(__dirname, '..', '..', 'mobile', 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
 const ADB = path.join(process.env.ANDROID_HOME || 'C:/Android/Sdk', 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
 
@@ -138,7 +139,7 @@ async function openPhone() {
   await shell('input keyevent 224'); // the screen may have gone off by now
   await sleep(500);
   if ((await shell('dumpsys window')).includes('isKeyguardShowing=true')) throw new Error('desbloqueie o celular');
-  await shell(`am force-stop ${APP}; am start -n ${APP}/.MainActivity`);
+  await shell(`am force-stop ${APP}; am start -n ${APP}/${CODE}.MainActivity`);
   await sleep(3000);
   // The login left by another run is refused by this new server.
   await type('Nome de usuário', 'ana');
@@ -171,10 +172,10 @@ async function contrast([x1, y1, x2, y2]) {
   return Math.max(...[...colors].filter(([, count]) => count > 30).map(([color]) => against(color)));
 }
 
-/** Presses a button of the notification that says `text`, one of Orbit's.
- * Reads the shade, where other apps may have theirs, but tells nothing about
- * them. The button has to be readable. */
-async function pressNotification(text, button) {
+/** Finds buttons of the notification that says `text`, one of Orbit's, and
+ * presses the first, unless told not to. Reads the shade, where other apps may
+ * have theirs, but tells nothing about them. The buttons have to be readable. */
+async function pressNotification(text, button, { others = [], press = true } = {}) {
   const find = (xml, label) => {
     const [, bounds] = xml.match(new RegExp(`(?:text|content-desc)="${label}"[^>]*bounds="([^"]*)"`)) || [];
     if (!bounds) return null;
@@ -187,9 +188,13 @@ async function pressNotification(text, button) {
       const xml = await adb('exec-out', 'uiautomator', 'dump', '/dev/tty').catch(() => '');
       const at = find(xml, button);
       if (at) {
-        const readable = await contrast(at);
-        if (readable < 4) throw new Error(`mal se lê "${button}" na notificação: contraste ${readable.toFixed(1)}`);
-        await shell(`input tap ${(at[0] + at[2]) >> 1} ${(at[1] + at[3]) >> 1}`);
+        for (const label of [button, ...others]) {
+          const place = find(xml, label);
+          if (!place) throw new Error(`"${label}" não está na notificação do Orbit`);
+          const readable = await contrast(place);
+          if (readable < 4) throw new Error(`mal se lê "${label}" na notificação: contraste ${readable.toFixed(1)}`);
+        }
+        if (press) await shell(`input tap ${(at[0] + at[2]) >> 1} ${(at[1] + at[3]) >> 1}`);
         return;
       }
       const row = find(xml, text); // still folded: pull it open
@@ -204,6 +209,36 @@ async function pressNotification(text, button) {
     await sleep(600);
   }
 }
+
+/** Orbit's own notifications at this moment: [{ title, text }]. */
+async function notifications() {
+  const all = await shell('dumpsys notification --noredact');
+  const [list] = all.slice(all.indexOf('Notification List:')).split(/\n {0,2}\S/);
+  return list.split('NotificationRecord(').slice(1).filter((one) => one.includes(`pkg=${APP} `)).map((one) => {
+    const read = (name) => (one.match(new RegExp(`android\\.${name}=\\w+ \\((.*)\\)`)) || [])[1];
+    return { title: read('title'), text: read('text') };
+  });
+}
+
+/** Delivers an alert as Google would: see TestAlertReceiver.kt. */
+async function sendAlert(data) {
+  const extras = Object.entries(data).map(([name, value]) => `--es ${name} '${value}'`).join(' ');
+  await shell(`am broadcast -n ${APP}/${CODE}.push.TestAlertReceiver ${extras}`);
+}
+
+/** Leaves the app and has Android close it, as it does by itself when it
+ * needs the memory. Alerts still arrive, unlike after a forced stop. */
+async function killApp() {
+  await shell('input keyevent 3');
+  for (let i = 0; i < 20; i++) {
+    await sleep(500);
+    await shell(`am kill ${APP}`);
+    if (!(await shell(`pidof ${APP} || true`)).trim()) return;
+  }
+  throw new Error('o Android não fechou o Orbit');
+}
+
+const lockPhone = () => shell('cmd accessibility call-system-action 8');
 
 // Between one screen and the next there is none in front, and grep finds nothing.
 const asking = async () => (await shell('dumpsys activity activities | grep topResumedActivity || true')).includes('.MediaProjectionPermissionActivity ');
@@ -255,5 +290,5 @@ async function closePhone() {
 
 module.exports = {
   APP, PORT, shell, findPhone, openPhone, closePhone, reopenTunnel, orbitInFront, findColor, tapInCall, screen, onPhone, tap, recording,
-  pressNotification, shareFromPhone,
+  pressNotification, shareFromPhone, killApp, lockPhone, notifications, sendAlert,
 };

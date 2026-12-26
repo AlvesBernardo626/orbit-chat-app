@@ -19,8 +19,9 @@ export interface Spec extends TurboModule {
   +update: (title: string, muted: boolean, connectedAt: number, sharing: boolean) => void;
   +stop: () => void;
   +setRoute: (id: string) => void;
-  /** Sound and vibration, and a notification if the app is not in front. */
-  +ring: (title: string, text: string) => void;
+  /** Sound and vibration, by a notification if the app is not in front.
+   * kind: 'direct', id being who calls, or 'group'. */
+  +ring: (title: string, text: string, kind: string, id: string) => void;
   +stopRinging: () => void;
   /** Whether the screen stays lit while the app is in front. */
   +keepScreenOn: (on: boolean) => void;

@@ -27,9 +27,10 @@ test('opens signed in when the saved session is accepted', async () => {
 });
 
 test('without a saved session it goes to the login screen, with no notice', async () => {
-  const { session } = setup();
+  const { session, signedOut } = setup();
   await session.start();
   expect(session.get()).toEqual({ phase: 'signedOut', notice: null, recoveryCode: null });
+  expect(signedOut).toHaveBeenCalled(); // whoever waits for a sign-in is not to wait
 });
 
 test('a server error at start keeps trying and never asks for the password', async () => {

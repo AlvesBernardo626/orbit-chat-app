@@ -24,6 +24,7 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
   let preparing = false;
   let givenUp = 0; // goes up on hanging up, for a call still being prepared
   let changingCall = false;
+  let quiet = false; // being answered from its notification: no need to ring
   let shareCut = false; // this screen stopped being shared without the person asking
   let watchable = []; // ids of who is sharing, first come first
   const listeners = new Set();
@@ -85,6 +86,11 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
     native.stop();
   }
 
+  function ring() {
+    const text = state.from ? `${state.from.username} iniciou uma chamada em grupo` : 'Chamada de voz';
+    native.ring(nameOf(state.entity), text, state.kind, state.entity.id);
+  }
+
   function changed() {
     if (changingCall) return;
     const before = state;
@@ -96,8 +102,7 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
     }
     state = read();
     if (state.phase === 'ringing' && before.phase !== 'ringing') {
-      const text = state.from ? `${state.from.username} iniciou uma chamada em grupo` : 'Chamada de voz';
-      native.ring(nameOf(state.entity), text);
+      if (!quiet) ring();
     } else if (before.phase === 'ringing' && state.phase !== 'ringing') {
       native.stopRinging();
     }
@@ -235,6 +240,13 @@ export function createCallStore({ calls, native, prefs, account, askMicrophone, 
     callGroup,
     accept,
     decline: hangUp,
+    /** Whether a call that comes now makes no sound. */
+    setQuiet(on) {
+      if (quiet && !on && state.phase === 'ringing') ring();
+      quiet = on;
+    },
+    /** Stops what may still ring of a call the app never heard of. */
+    silence: () => native.stopRinging(),
     hangUp,
     toggleMic,
     toggleDeafen() { calls.active()?.toggleDeafen(); },

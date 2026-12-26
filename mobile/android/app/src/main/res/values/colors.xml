@@ -1,4 +1,10 @@
 <resources>
+    <!-- From mobile/src/theme.js. -->
+    <color name="void_background">#0b0a10</color>
     <color name="surface">#17161f</color>
     <color name="raised">#1f1d2a</color>
+    <color name="text">#edebf5</color>
+    <color name="text_soft">#9490a8</color>
+    <color name="danger">#d13438</color>
+    <color name="answer">#1f8f63</color>
 </resources>

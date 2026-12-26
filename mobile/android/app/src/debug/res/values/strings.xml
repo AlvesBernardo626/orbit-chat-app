@@ -1,0 +1,4 @@
+<resources>
+    <!-- Lives beside the real one in the phone of whoever develops it. -->
+    <string name="app_name">Orbit teste</string>
+</resources>

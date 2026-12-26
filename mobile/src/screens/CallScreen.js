@@ -29,20 +29,27 @@ const ROUTES = {
 };
 const isBuiltIn = ({ kind }) => kind === 'speaker' || kind === 'earpiece';
 
+const isGoing = ({ phase }) => phase === 'calling' || phase === 'connected';
+
 export function CallScreen({ navigation, route }) {
-  const { calls, account } = useApp();
+  const going = isGoing(useStore(useApp().calls));
+  const focused = useIsFocused();
+  useEffect(() => { if (!going) closeCall(navigation, route); }, [going, navigation, route]);
+  return <CallView navigation={navigation} focused={focused} />;
+}
+
+/** The call itself. locked: over a locked phone, where it leads nowhere else. */
+export function CallView({ navigation, focused, locked = false }) {
+  const { calls, account, alerts } = useApp();
   const call = useStore(calls);
   const { phase, kind, entity, people, held, connectedAt, screens } = call;
   const { me } = useStore(account);
   const time = useCallTime(connectedAt);
   const [louder, setLouder] = useState(null); // whose volume is being changed
-  const focused = useIsFocused();
   const appInFront = useAppInFront();
   const watching = focused && appInFront;
 
-  const going = phase === 'calling' || phase === 'connected';
-  useEffect(() => { if (!going) closeCall(navigation, route); }, [going, navigation, route]);
-  if (!going) return null;
+  if (!isGoing(call)) return null;
 
   const connected = phase === 'connected';
   let about = 'Chamando...';
@@ -53,12 +60,12 @@ export function CallScreen({ navigation, route }) {
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.header}>
-        <IconButton icon="back" label="Voltar" onPress={() => navigation.goBack()} />
+        {locked ? <View style={styles.balance} /> : <IconButton icon="back" label="Voltar" onPress={() => navigation.goBack()} />}
         <View style={styles.title}>
           <Text accessibilityRole="header" numberOfLines={1} style={styles.name}>{entity.name || entity.username}</Text>
           <Text style={[styles.about, held && styles.held]}>{about}</Text>
         </View>
-        {connected && kind === 'direct'
+        {connected && kind === 'direct' && !locked
           ? <IconButton icon="groupAdd" label="Adicionar pessoas" onPress={() => navigation.navigate('NovoGrupo', { fromCall: true })} />
           : <View style={styles.balance} />}
       </View>
@@ -75,8 +82,8 @@ export function CallScreen({ navigation, route }) {
           <View key={id} style={styles.shared}>
             <SharedScreen
               url={url}
-              label={`Ver a tela de ${user.username} inteira`}
-              onPress={() => navigation.navigate('Tela', { id })}
+              label={locked ? undefined : `Ver a tela de ${user.username} inteira`}
+              onPress={locked ? undefined : () => navigation.navigate('Tela', { id })}
               style={styles.image}
             />
             <Text numberOfLines={1} style={styles.notice}>{`Tela de ${user.username}`}</Text>
@@ -101,7 +108,8 @@ export function CallScreen({ navigation, route }) {
         {connected && people.length === 1 && <Text style={styles.notice}>Esperando o pessoal</Text>}
       </ScrollView>
 
-      <Controls call={call} />
+      {locked && <Button kind="link" label="Desbloquear" onPress={alerts.askUnlock} />}
+      <Controls call={call} locked={locked} />
       <Sheet visible={!!louder} title={louder && `Volume de ${louder.user.username}`} onClose={() => setLouder(null)}>
         {louder && <VolumeControl volume={calls.volumeOf(louder.id)} onChange={(volume) => calls.setVolume(louder.id, volume)} />}
       </Sheet>
@@ -143,7 +151,7 @@ function Person({ person: { id, user, muted }, mine, size, watching, onPress }) 
   );
 }
 
-function Controls({ call: { phase, people, micMuted, deafened, routes, route, sharing } }) {
+function Controls({ call: { phase, people, micMuted, deafened, routes, route, sharing }, locked }) {
   const { calls } = useApp();
   const [choosing, setChoosing] = useState(false);
   const [sharingSoon, setSharingSoon] = useState(false);
@@ -177,14 +185,15 @@ function Controls({ call: { phase, people, micMuted, deafened, routes, route, sh
         disabled={!connected}
         onPress={calls.toggleDeafen}
       />
-      <CallButton
+      {/* Android ends what is shared when the phone is locked. */}
+      {!locked && <CallButton
         icon={sharing ? 'screenOff' : 'screen'}
         look={sharing ? 'off' : 'plain'}
         label={sharing ? 'Parar de transmitir' : 'Transmitir a tela'}
         caption="Tela"
         disabled={!connected}
         onPress={() => (sharing ? calls.stopSharing() : setSharingSoon(true))}
-      />
+      />}
       <CallButton
         icon={look.icon}
         label={current ? `Saída de som: ${spoken}` : 'Saída de som'}

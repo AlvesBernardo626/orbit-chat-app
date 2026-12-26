@@ -8,6 +8,7 @@ import NativeOrbitPrefs from '../specs/NativeOrbitPrefs';
 import { CallBar } from './components/CallBar';
 import { Icon } from './components/Icon';
 import { IncomingCall } from './components/IncomingCall';
+import { OpenedFromAlert } from './components/OpenedFromAlert';
 import { askNotificationsOnce } from './platform/permissions';
 import { AddFriendScreen } from './screens/AddFriendScreen';
 import { CallScreen } from './screens/CallScreen';
@@ -71,6 +72,7 @@ function Home() {
 export function Navigation() {
   const container = useNavigationContainerRef();
   const [onCallScreen, setOnCallScreen] = useState(false);
+  const [ready, setReady] = useState(false);
   const look = useCallback(() => setOnCallScreen(['Chamada', 'Tela'].includes(container.getCurrentRoute()?.name)), [container]);
   const showCall = () => openCall(container);
   useEffect(() => { askNotificationsOnce(NativeOrbitPrefs).catch(() => {}); }, []);
@@ -79,16 +81,17 @@ export function Navigation() {
       {!onCallScreen && <CallBar onPress={showCall} />}
       {/* Measures again, so screens leave no room for a status bar that is above the call bar. */}
       <SafeAreaProvider style={styles.fill}>
-        <Screens container={container} onChange={look} />
+        <Screens container={container} onChange={look} onReady={() => { look(); setReady(true); }} />
       </SafeAreaProvider>
+      {ready && <OpenedFromAlert container={container} />}
       <IncomingCall onAnswered={showCall} />
     </View>
   );
 }
 
-function Screens({ container, onChange }) {
+function Screens({ container, onChange, onReady }) {
   return (
-    <NavigationContainer ref={container} theme={theme} onReady={onChange} onStateChange={onChange}>
+    <NavigationContainer ref={container} theme={theme} onReady={onReady} onStateChange={onChange}>
       <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }}>
         <Stack.Screen name="Inicio" component={Home} />
         <Stack.Screen name="Chat" component={ChatScreen} />

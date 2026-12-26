@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "hangUp" in mobile/src/components/Icon.js. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp" android:height="32dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M2.500 14.200c5-5.600 14-5.600 19 0l-2 3-4-1.400v-2.700a12 12 0 0 0-7 0v2.700l-4 1.400z"
+        android:strokeColor="#ffffff" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

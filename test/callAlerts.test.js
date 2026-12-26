@@ -37,6 +37,8 @@ const decline = (ticket) => fetch(`${server.url}/calls/decline`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket }),
 }).then((res) => res.status);
 const over = (kind, id) => ({ type: 'callOver', kind, id });
+/** What was sent, besides the ticket of each call. */
+const told = (sent) => sent.map(({ data: { ticket, ...data } }) => data);
 
 before(async () => { server = await startTestServer({ push }); });
 beforeEach(async () => {
@@ -118,9 +120,10 @@ test('connected and closed devices ring together', async () => {
 
 test('the phone stops when the caller gives up', async () => {
   await ask(ana, 'call:invite', { to: bia.id });
-  await push.taken();
+  const [{ data: { ticket } }] = await push.taken();
   await ask(ana, 'call:cancel', { to: bia.id });
-  assert.deepEqual(await push.taken(), [{ id: phone, data: over('direct', ana.id), ttlSeconds: 45 }]);
+  // The ticket tells which call: alerts may arrive in another order, or after a new call.
+  assert.deepEqual(await push.taken(), [{ id: phone, data: { ...over('direct', ana.id), ticket }, ttlSeconds: 45 }]);
 });
 
 test('the phone stops when the call is answered or declined elsewhere', async () => {
@@ -129,7 +132,7 @@ test('the phone stops when the call is answered or declined elsewhere', async ()
     await ask(ana, 'call:invite', { to: bia.id });
     await push.taken();
     await ask(desktop, event, { to: ana.id });
-    assert.deepEqual((await push.taken()).map((s) => s.data), [over('direct', ana.id)], event);
+    assert.deepEqual(told(await push.taken()), [over('direct', ana.id)], event);
   }
 });
 
@@ -137,7 +140,7 @@ test('the phone stops when the caller calls someone else', async () => {
   await ask(ana, 'call:invite', { to: bia.id });
   await push.taken();
   await ask(ana, 'call:invite', { to: caio.id });
-  assert.deepEqual((await push.taken()).map((s) => s.data), [over('direct', ana.id)]);
+  assert.deepEqual(told(await push.taken()), [over('direct', ana.id)]);
 });
 
 test('a phone that opens asks and gets the call', async () => {
@@ -233,7 +236,7 @@ test('entering another call stops a group from ringing the phone', async () => {
   await ask(ana, 'call:group-start', { groupId: group.id });
   await push.taken();
   await ask(desktop, 'call:invite', { to: caio.id });
-  assert.deepEqual((await push.taken()).map((s) => s.data), [over('group', group.id)]);
+  assert.deepEqual(told(await push.taken()), [over('group', group.id)]);
 });
 
 test('declining a group by ticket stops only that person', async () => {
@@ -253,7 +256,7 @@ test('a group call that ends stops the phones still ringing', async () => {
   await ask(ana, 'call:group-start', { groupId: group.id });
   await push.taken();
   await ask(ana, 'call:group-leave', { groupId: group.id });
-  assert.deepEqual((await push.taken()).map((s) => s.data), [over('group', group.id)]);
+  assert.deepEqual(told(await push.taken()), [over('group', group.id)]);
   bia = await back(bia);
   assert.deepEqual(await ask(bia, 'call:pending'), { ringing: false });
 });

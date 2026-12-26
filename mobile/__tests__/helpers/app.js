@@ -28,7 +28,7 @@ function fakeStore(initial, actions) {
 }
 
 /** Everything a screen needs, with invented people and conversations. */
-export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given, call = {} } = {}) {
+export function createFakeApp({ friends = [], groups = [], incoming = [], outgoing = [], conversations = [], me = ME, upload = jest.fn(), account: given, call = {}, alert = {} } = {}) {
   const api = createFakeApi();
   const listeners = {};
   api.socket.on = (event, handler) => { listeners[event] = handler; };
@@ -48,14 +48,18 @@ export function createFakeApp({ friends = [], groups = [], incoming = [], outgoi
     shareOptions: jest.fn(async () => ({ quality: 'smooth', mobileData: false })), screenVolumeOf: jest.fn(() => 1),
     volumeOf: jest.fn(() => 1), isSpeaking: jest.fn(() => false), makeGroup: jest.fn(() => true),
   });
+  const alerts = fakeStore({ locked: false, answering: false, show: null, ...alert }, {
+    ...Object.fromEntries(['covered', 'askUnlock'].map((name) => [name, jest.fn()])),
+    shown: jest.fn(() => alerts.set({ ...alerts.get(), show: null })),
+  });
   const session = { getToken: () => 'token', logout: jest.fn(), createRecoveryCode: jest.fn(async () => {}) };
   const composer = createComposerStore({ chat, upload });
   const navigation = { navigate: jest.fn(), goBack: jest.fn(), dispatch: jest.fn(), replace: jest.fn(), popToTop: jest.fn(), popTo: jest.fn(), setOptions: jest.fn() };
   const wrap = (element) => (
-    <AppContext.Provider value={{ api, account, chat, session, composer, calls }}>{element}</AppContext.Provider>
+    <AppContext.Provider value={{ api, account, chat, session, composer, calls, alerts }}>{element}</AppContext.Provider>
   );
   return {
-    api, account, chat, session, composer, navigation, calls, wrap,
+    api, account, chat, session, composer, navigation, calls, alerts, wrap,
     callIs: (patch) => calls.set({ ...calls.get(), ...patch }),
     loseConnection: () => { api.socket.connected = false; listeners.disconnect(); },
     screen: (Screen, params) => wrap(<Screen navigation={navigation} route={{ params }} />),
