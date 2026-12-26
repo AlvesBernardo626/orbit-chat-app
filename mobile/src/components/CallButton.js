@@ -21,14 +21,14 @@ export function CallButton({ icon, label, caption, look = 'plain', disabled = fa
       style={({ pressed }) => [styles.place, (pressed || disabled) && styles.faded]}
     >
       <View style={[styles.button, LOOKS[look].button]}><Icon name={icon} size={28} color={LOOKS[look].icon} /></View>
-      <Text numberOfLines={1} style={styles.caption}>{caption}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={styles.caption}>{caption}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  place: { alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 72 },
-  button: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
+  place: { flex: 1, alignItems: 'center', gap: 6, maxWidth: 88 },
+  button: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
   faded: { opacity: 0.45 },
   caption: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 13 },
 });

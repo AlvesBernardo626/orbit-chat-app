@@ -3,10 +3,13 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Avatar } from '../components/Avatar';
+import { Button } from '../components/Button';
 import { CallButton } from '../components/CallButton';
 import { ConnectionBar } from '../components/ConnectionBar';
 import { Icon } from '../components/Icon';
 import { IconButton } from '../components/IconButton';
+import { SharedScreen } from '../components/SharedScreen';
+import { ShareSheet } from '../components/ShareSheet';
 import { Sheet } from '../components/Sheet';
 import { VolumeControl } from '../components/VolumeControl';
 import { useApp } from '../state/AppContext';
@@ -29,7 +32,7 @@ const isBuiltIn = ({ kind }) => kind === 'speaker' || kind === 'earpiece';
 export function CallScreen({ navigation, route }) {
   const { calls, account } = useApp();
   const call = useStore(calls);
-  const { phase, kind, entity, people, held, connectedAt } = call;
+  const { phase, kind, entity, people, held, connectedAt, screens } = call;
   const { me } = useStore(account);
   const time = useCallTime(connectedAt);
   const [louder, setLouder] = useState(null); // whose volume is being changed
@@ -45,7 +48,7 @@ export function CallScreen({ navigation, route }) {
   let about = 'Chamando...';
   if (held) about = 'Em espera por causa de outra ligação';
   else if (connected) about = time;
-  const sharing = people.filter((p) => p.sharing && p.id !== me.id);
+  const coming = people.filter((p) => p.sharing && p.id !== me.id && !screens.some((s) => s.id === p.id));
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -62,19 +65,37 @@ export function CallScreen({ navigation, route }) {
       <ConnectionBar />
 
       <ScrollView contentContainerStyle={styles.people}>
+        {call.shareCut && (
+          <View style={styles.cut}>
+            <Text style={styles.notice}>O Android encerrou a transmissão da sua tela. A chamada continua.</Text>
+            <Button kind="quiet" label="Entendi" onPress={calls.dismissShareCut} />
+          </View>
+        )}
+        {screens.map(({ id, user, url }) => (
+          <View key={id} style={styles.shared}>
+            <SharedScreen
+              url={url}
+              label={`Ver a tela de ${user.username} inteira`}
+              onPress={() => navigation.navigate('Tela', { id })}
+              style={styles.image}
+            />
+            <Text numberOfLines={1} style={styles.notice}>{`Tela de ${user.username}`}</Text>
+          </View>
+        ))}
         <View style={styles.grid}>
           {people.map((p) => (
             <Person
               key={p.id}
               person={p}
               mine={p.id === me.id}
-              size={people.length > 4 ? 76 : 112}
+              size={people.length > 4 || screens.length ? 76 : 112}
               watching={watching && connected}
               onPress={() => setLouder(p)}
             />
           ))}
         </View>
-        {sharing.map(({ id, user }) => (
+        {call.sharing && <Text style={styles.notice}>Você está transmitindo a tela</Text>}
+        {coming.map(({ id, user }) => (
           <Text key={id} style={styles.notice}>{`${user.username} está transmitindo a tela`}</Text>
         ))}
         {connected && people.length === 1 && <Text style={styles.notice}>Esperando o pessoal</Text>}
@@ -122,9 +143,10 @@ function Person({ person: { id, user, muted }, mine, size, watching, onPress }) 
   );
 }
 
-function Controls({ call: { phase, micMuted, deafened, routes, route } }) {
+function Controls({ call: { phase, people, micMuted, deafened, routes, route, sharing } }) {
   const { calls } = useApp();
   const [choosing, setChoosing] = useState(false);
+  const [sharingSoon, setSharingSoon] = useState(false);
   const current = routes.find((r) => r.id === route) || routes[0];
   const look = ROUTES[current ? current.kind : 'speaker'];
   const nameOf = (r) => ROUTES[r.kind].name(r);
@@ -143,7 +165,7 @@ function Controls({ call: { phase, micMuted, deafened, routes, route } }) {
         icon={micMuted ? 'micOff' : 'mic'}
         look={micMuted ? 'off' : 'plain'}
         label={micMuted ? 'Ativar microfone' : 'Silenciar microfone'}
-        caption="Microfone"
+        caption="Mic"
         disabled={!connected}
         onPress={calls.toggleMic}
       />
@@ -154,6 +176,14 @@ function Controls({ call: { phase, micMuted, deafened, routes, route } }) {
         caption="Ouvir"
         disabled={!connected}
         onPress={calls.toggleDeafen}
+      />
+      <CallButton
+        icon={sharing ? 'screenOff' : 'screen'}
+        look={sharing ? 'off' : 'plain'}
+        label={sharing ? 'Parar de transmitir' : 'Transmitir a tela'}
+        caption="Tela"
+        disabled={!connected}
+        onPress={() => (sharing ? calls.stopSharing() : setSharingSoon(true))}
       />
       <CallButton
         icon={look.icon}
@@ -171,6 +201,7 @@ function Controls({ call: { phase, micMuted, deafened, routes, route } }) {
         }))}
         onClose={() => setChoosing(false)}
       />
+      <ShareSheet visible={sharingSoon && connected} viewers={people.length - 1} onClose={() => setSharingSoon(false)} />
     </View>
   );
 }
@@ -194,6 +225,9 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', backgroundColor: colors.danger, borderWidth: 2, borderColor: colors.void,
   },
   personName: { color: colors.text, fontFamily: fonts.text, fontSize: 16 },
+  cut: { gap: 12, padding: 16, borderRadius: 16, backgroundColor: colors.raised },
+  shared: { gap: 8 },
+  image: { width: '100%', aspectRatio: 16 / 9, borderRadius: 12, overflow: 'hidden', backgroundColor: '#000' },
   notice: { color: colors.textSoft, fontFamily: fonts.text, fontSize: 16, textAlign: 'center' },
-  controls: { flexDirection: 'row', justifyContent: 'space-evenly', paddingHorizontal: 8, paddingTop: 12, paddingBottom: 20 },
+  controls: { flexDirection: 'row', justifyContent: 'center', paddingHorizontal: 8, paddingTop: 12, paddingBottom: 20 },
 });

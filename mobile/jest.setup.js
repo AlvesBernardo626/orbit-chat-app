@@ -3,6 +3,7 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 jest.mock('@react-navigation/native', () => ({
   useIsFocused: jest.fn(() => true), StackActions: { pop: () => ({ type: 'POP' }) },
 }));
+jest.mock('react-native-webrtc', () => ({ RTCView: 'RTCView' }));
 jest.mock('@react-native-clipboard/clipboard', () => ({ __esModule: true, default: { setString: jest.fn() } }));
 jest.mock('react-native-image-picker', () => ({ launchImageLibrary: jest.fn() }));
 jest.mock('@react-native-documents/picker', () => ({

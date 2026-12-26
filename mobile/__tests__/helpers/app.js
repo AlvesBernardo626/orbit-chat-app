@@ -8,7 +8,7 @@ export const person = (id, extra) => ({
 export const ME = person('ana');
 export const NO_CALL = {
   kind: null, phase: 'idle', entity: null, from: null, people: [], micMuted: false, deafened: false, held: false,
-  connectedAt: null, routes: [], route: '',
+  connectedAt: null, routes: [], route: '', sharing: false, shareCut: false, screens: [],
 };
 let clock = 0;
 export const message = (from, text, extra) => {
@@ -42,8 +42,10 @@ export function createFakeApp({ friends = [], groups = [], incoming = [], outgoi
     open: jest.fn(async () => {}), setViewing: jest.fn(), send: jest.fn(async () => ({})), edit: jest.fn(async () => ({})), load: jest.fn(async () => {}),
   });
   const calls = fakeStore({ ...NO_CALL, ...call }, {
-    ...Object.fromEntries(['decline', 'hangUp', 'toggleMic', 'toggleDeafen', 'setRoute', 'setVolume'].map((name) => [name, jest.fn()])),
-    ...Object.fromEntries(['callFriend', 'callGroup', 'accept'].map((name) => [name, jest.fn(async () => true)])),
+    ...Object.fromEntries(['decline', 'hangUp', 'toggleMic', 'toggleDeafen', 'setRoute', 'setVolume',
+      'stopSharing', 'dismissShareCut', 'setScreenVolume', 'keepScreenOn'].map((name) => [name, jest.fn()])),
+    ...Object.fromEntries(['callFriend', 'callGroup', 'accept', 'shareScreen'].map((name) => [name, jest.fn(async () => true)])),
+    shareOptions: jest.fn(async () => ({ quality: 'smooth', mobileData: false })), screenVolumeOf: jest.fn(() => 1),
     volumeOf: jest.fn(() => 1), isSpeaking: jest.fn(() => false), makeGroup: jest.fn(() => true),
   });
   const session = { getToken: () => 'token', logout: jest.fn(), createRecoveryCode: jest.fn(async () => {}) };
