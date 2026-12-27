@@ -8,9 +8,15 @@
 // `missing` needs the app built with a google-services.json (BUILD.md), even a
 // made-up one: without it the app only says that Google is missing.
 //
-// It rings out loud. Google is left out: alerts are delivered by adb. The
+// Google is left out: alerts are delivered by adb. To have it deliver them,
+// give the path of the server's credential in ORBIT_FIREBASE_CREDENTIAL, with
+// the app built with the google-services.json of the same project. Nothing of
+// that file is ever shown. Not for `native`, which depends on the order.
+//
+// It rings out loud. The
 // phone is ana, who ends up with it locked.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const {
   APP, PORT, closePhone, findPhone, killApp, lockPhone, notifications, onPhone, openPhone, pressNotification, recording,
   reopenTunnel, sendAlert, shell, startApp, tap, tapInCall,
@@ -21,6 +27,7 @@ process.env.ORBIT_SERVER_URL = `http://localhost:${PORT}`;
 const { collection } = require('../helpers/fakeMongo');
 const { call: ask, connect } = require('../helpers/server');
 const { startServer } = require('../../server/index');
+const { createPush } = require('../../server/push');
 const { createAccounts, exposeCalls } = require('./people');
 const { createWindows, sleep } = require('./windows');
 
@@ -32,7 +39,17 @@ const CALL_BUTTONS = { least: 2 };
 const NOTIFY = 'android.permission.POST_NOTIFICATIONS';
 const TALKING = `one.pc && one.pc.connectionState === 'connected' && flows(one.pc, 'audio')`;
 const { openWindow, closeAll } = createWindows('phoneAlerts', ['ana (PC)', 'bia', 'caio']);
-const push = {
+const CREDENTIAL = process.env.ORBIT_FIREBASE_CREDENTIAL;
+const google = CREDENTIAL && createPush({ serviceAccount: fs.readFileSync(CREDENTIAL, 'utf8') });
+const push = google ? {
+  enabled: google.enabled,
+  async send(ids, data, options) {
+    const since = Date.now();
+    const result = await google.send(ids, data, options);
+    console.log(`   Google aceitou ${result.delivered.length} de ${ids.length} (${data.type}) em ${Date.now() - since} ms`);
+    return result;
+  },
+} : {
   enabled: true,
   async send(ids, data) {
     await sendAlert(data);
@@ -51,7 +68,7 @@ const message = (title, text) => ({ type: 'message', kind: 'dm', id: title, titl
 async function shows(wanted, what) {
   const sorted = (list) => list.map(({ title, text }) => `${title}: ${text}`).sort();
   let seen;
-  for (let i = 0; i < 12; i++) {
+  for (const end = Date.now() + (google ? 20000 : 5000); Date.now() < end;) {
     seen = sorted(await notifications());
     if (seen.join() === sorted(wanted).join()) { console.log('ok:', what); return; }
     await sleep(400);
@@ -198,14 +215,14 @@ const parts = {
     await sleep(4000);
     await reopenTunnel();
     const ringing = call({ title: 'turma', text: 'bia iniciou uma chamada em grupo', kind: 'group', id: 'g1' });
-    await sendAlert(ringing);
+    await deliver(ringing);
     const onTop = async () => (await shell('dumpsys activity activities | grep topResumedActivity || true')).includes('.push.IncomingCallActivity');
     for (let i = 0; i < 15 && !await onTop(); i++) await sleep(400);
     assert.ok(await onTop(), 'a chamada deveria aparecer sobre o bloqueio');
     assert.match(await shell('dumpsys power | grep mWakefulness='), /Awake/, 'a tela deveria acender');
     console.log('ok: a tela acende e mostra a chamada sobre o bloqueio');
-    await sendAlert(over(ringing));
-    await sleep(1500);
+    await deliver(over(ringing));
+    for (let i = 0; i < 25 && await onTop(); i++) await sleep(400);
     assert.ok(!await onTop(), 'a tela da chamada deveria fechar');
     console.log('ok: e fecha quando quem ligou desiste');
 
@@ -245,11 +262,16 @@ async function answerAndTalk() {
   await bia.until(`one.state === 'idle'`, 'e desliga');
 }
 
-/** What the phone would tell the server if Google were there. */
+const phoneSession = () => collection(DATABASE, 'sessions').docs.filter((s) => s.userId === people.users[0].user.id).at(-1);
+
+const deliver = (data) => (google ? push.send([phoneSession().pushId], data, { ttlSeconds: 45 }) : sendAlert(data));
+
+/** The phone tells the server where to alert it, or would if Google were there. */
 async function alertable() {
-  const { id } = people.users[0].user;
-  const sessions = collection(DATABASE, 'sessions').docs.filter((s) => s.userId === id);
-  Object.assign(sessions.at(-1), { pushId: 'celular' });
+  if (!google) { Object.assign(phoneSession(), { pushId: 'celular' }); return; }
+  for (let i = 0; i < 50 && !phoneSession().pushId; i++) await sleep(500);
+  assert.ok(phoneSession().pushId, 'o Google não identificou o celular');
+  console.log('ok: o Google identificou o celular, e o servidor já sabe');
 }
 
 async function main() {
