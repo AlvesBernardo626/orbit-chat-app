@@ -264,6 +264,8 @@ class CallManager {
   // ---- socket event handlers ----
 
   _onIncoming(fromUser) {
+    // Told twice: by the call itself and on asking for it with call:pending.
+    if (this.state === 'ringing' && this.peer.id === fromUser.id) return;
     if (this.state !== 'idle' || this.otherCall()) {
       this.platform.emit('call:decline', { to: fromUser.id, reason: 'busy' }).catch(() => {});
       return;

@@ -4,8 +4,9 @@ const TOO_LATE = 'A chamada já tinha terminado';
 
 /** @param native specs/NativeOrbitAlerts.js
  * @param calls from callStore.js
+ * @param mayRecord whether the microphone is already allowed
  * @param readMs how long TOO_LATE stays over a locked phone */
-export function createAlertStore({ emit, native, calls, session, appState, notify, serverUrl, readMs = 3500 }) {
+export function createAlertStore({ emit, native, calls, session, appState, notify, serverUrl, mayRecord, readMs = 3500 }) {
   // show: what to open, 'call' or the key of a conversation, until shown().
   let state = { locked: false, answering: false, show: null };
   const listeners = new Set();
@@ -16,6 +17,7 @@ export function createAlertStore({ emit, native, calls, session, appState, notif
   let looking = false;
   let overLock = false; // Android lets the app be seen without unlocking
   let phoneLocked = false;
+  let goOn = null; // after waiting for the phone to be unlocked
 
   function set(patch) {
     state = { ...state, ...patch };
@@ -40,15 +42,29 @@ export function createAlertStore({ emit, native, calls, session, appState, notif
   function hideFromLock() {
     overLock = false;
     native.callOverLock(false);
-    if (state.locked) set({ locked: false });
+    uncover();
+  }
+
+  /** Never before the phone is unlocked: the lock screen takes a moment to be
+   * back, and conversations would be seen until then. */
+  function uncover() {
+    if (state.locked && !phoneLocked) set({ locked: false });
   }
 
   function lookAtLock() {
     if (overLock && !state.answering && (!phoneLocked || calls.get().phase === 'idle')) hideFromLock();
+    uncover();
+    if (!phoneLocked || !ringing()) goOn?.();
+  }
+
+  function lockIs(locked) {
+    phoneLocked = locked;
+    lookAtLock();
   }
 
   // --- The call that was tapped ---
   const isWanted = ({ kind, entity }) => kind === wanted.kind && entity.id === wanted.id;
+  const ringing = () => !!wanted && calls.get().phase === 'ringing' && isWanted(calls.get());
 
   function answered(show = null) {
     wanted = null;
@@ -89,8 +105,13 @@ export function createAlertStore({ emit, native, calls, session, appState, notif
   }
 
   async function answer() {
-    const now = calls.get();
-    if (now.phase === 'ringing' && isWanted(now)) await calls.accept();
+    if (ringing() && phoneLocked && !await mayRecord() && ringing() && phoneLocked) {
+      // Android can't ask about the microphone over the lock.
+      native.askUnlock();
+      await new Promise((resolve) => { goOn = resolve; });
+      goOn = null;
+    }
+    if (ringing()) await calls.accept();
     const { phase } = calls.get();
     answered(phase === 'calling' || phase === 'connected' ? 'call' : null);
   }
@@ -113,7 +134,7 @@ export function createAlertStore({ emit, native, calls, session, appState, notif
 
   native.onRegistered(identified);
   native.onOpening(opened);
-  native.onLocked((locked) => { phoneLocked = locked; lookAtLock(); });
+  native.onLocked(lockIs);
   calls.subscribe(lookAtLock);
   session.onSignedIn(() => {
     signedIn = true;
@@ -130,10 +151,15 @@ export function createAlertStore({ emit, native, calls, session, appState, notif
     wanted = null;
     set({ answering: false, show: null });
     if (overLock) hideFromLock();
+    goOn?.();
   });
-  const clear = () => { if (appState.currentState === 'active') native.clearMessages(); };
-  appState.addEventListener('change', clear);
-  clear();
+  function inFront() {
+    if (appState.currentState !== 'active') return;
+    native.clearMessages();
+    if (state.locked) lockIs(native.isLocked());
+  }
+  appState.addEventListener('change', inFront);
+  inFront();
   opened();
 
   return {

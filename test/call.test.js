@@ -54,6 +54,18 @@ test('declining stops the caller', async () => {
   assert.deepEqual(ana.toasts, ['bia recusou a chamada']);
 });
 
+test('hearing twice of the same call does not decline it', async () => {
+  const { ana, bia } = setup();
+  ana.call.startCall({ id: 'bia', username: 'bia' });
+  await settle();
+  bia.deliver('call:incoming', { id: 'ana', username: 'ana' }); // from call:pending, as the phone app opens
+  await settle();
+  assert.equal(ana.call.state, 'calling');
+  await bia.call.acceptIncoming();
+  await settle();
+  assert.equal(ana.call.state, 'connected');
+});
+
 test('ICE candidates that arrive before the offer are not lost', async () => {
   const { bia } = setup();
   bia.deliver('call:incoming', { id: 'ana', username: 'ana' });

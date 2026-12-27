@@ -31,6 +31,8 @@ export async function askNotificationsOnce(prefs) {
   });
 }
 
+export const mayRecord = () => PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+
 export const askMicrophone = () => askPermission({
   permission: PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
   title: 'Microfone',

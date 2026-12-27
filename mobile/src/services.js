@@ -11,7 +11,7 @@ import NativeOrbitUpdates from '../specs/NativeOrbitUpdates';
 import { notify } from './components/Notice';
 import { createCallPlatform } from './platform/calls';
 import { uploadFile } from './platform/files';
-import { askMicrophone } from './platform/permissions';
+import { askMicrophone, mayRecord } from './platform/permissions';
 import { reconnectSooner } from './platform/reconnect';
 import { secureStore } from './platform/secureStore';
 import { createShareChoice } from './platform/shareChoice';
@@ -24,7 +24,7 @@ reconnectSooner(api.socket);
 const share = { quality: null }; // set by callStore just before each capture
 
 export const services = createServices({
-  api, store: secureStore, uploadFile, notify, askMicrophone,
+  api, store: secureStore, uploadFile, notify, askMicrophone, mayRecord,
   share, shareChoice: createShareChoice(NativeOrbitPrefs, NetInfo),
   callPlatform: createCallPlatform(NativeOrbitPrefs, share), native: NativeOrbitCalls, prefs: NativeOrbitPrefs,
   nativeAlerts: NativeOrbitAlerts, appState: AppState, serverUrl: SERVER_URL,

@@ -5,7 +5,7 @@ import { createFakeApi } from './helpers/fakeApi';
 const settle = () => new Promise((resolve) => { setImmediate(resolve); });
 
 /** ringing: what the server has for this person: { kind, id } or nothing. */
-function setup({ alerts = createFakeAlerts(), ringing = null, accepts = true } = {}) {
+function setup({ alerts = createFakeAlerts(), ringing = null, accepts = true, mayRecord = true } = {}) {
   const server = { ringing };
   const api = createFakeApi({
     'call:pending': () => {
@@ -30,6 +30,7 @@ function setup({ alerts = createFakeAlerts(), ringing = null, accepts = true } =
   const notices = [];
   const store = createAlertStore({
     emit: api.emit, native: alerts, calls, session, appState, notify: (text) => notices.push(text), serverUrl: 'https://s', readMs: 5,
+    mayRecord: async () => mayRecord,
   });
   return {
     store, alerts, api, calls, notices, server, order, appState,
@@ -158,8 +159,10 @@ test('a connection that comes back during a call does not look for another', asy
 test('answering while signed out goes to the login without a word', async () => {
   const { store, alerts, calls, signIn, signOut, notices } = setup({ alerts: createFakeAlerts({ opening: ANSWER, locked: true }) });
   signOut();
-  expect(store.get()).toMatchObject({ answering: false, locked: false });
+  expect(store.get()).toMatchObject({ answering: false, locked: true });
   expect(alerts.log.at(-1)).toEqual(['callOverLock', false]);
+  alerts.lock(false);
+  expect(store.get().locked).toBe(false);
   await signIn();
   expect(calls.accept).not.toHaveBeenCalled();
   expect(notices).toEqual([]);
@@ -173,7 +176,7 @@ test('tapping a message shows its conversation, the app being closed or open', a
   expect(store.get().show).toBe('group:g1');
 });
 
-test('a locked phone only shows the call, until it ends or the phone is unlocked', async () => {
+test('a locked phone only shows the call, and nothing more until it is unlocked', async () => {
   for (const end of ['hang up', 'unlock']) {
     const { store, alerts, calls, signIn } = setup({ alerts: createFakeAlerts({ opening: ANSWER, locked: true }), ringing: { kind: 'direct', id: 'bia' } });
     expect(store.get().locked).toBe(true);
@@ -187,8 +190,50 @@ test('a locked phone only shows the call, until it ends or the phone is unlocked
     if (end === 'unlock') alerts.lock(false);
     else calls.become({ phase: 'idle' });
     expect(alerts.did('callOverLock').at(-1)).toEqual(['callOverLock', false]);
+    // The lock screen takes a moment to be back over the app.
+    expect(store.get().locked).toBe(end !== 'unlock');
+    alerts.lock(false);
     expect(store.get().locked).toBe(false);
   }
+});
+
+test('an unlocking that nobody told of is noticed as the app comes back', async () => {
+  const { store, alerts, calls, signIn, appState } = setup({ alerts: createFakeAlerts({ opening: ANSWER, locked: true }), ringing: { kind: 'direct', id: 'bia' } });
+  await signIn();
+  calls.become({ phase: 'idle' });
+  appState.become('background');
+  alerts.isLocked = () => false;
+  appState.become('active');
+  expect(store.get().locked).toBe(false);
+});
+
+test('without the microphone allowed, a locked phone asks to be unlocked before answering', async () => {
+  const start = () => setup({ alerts: createFakeAlerts({ opening: ANSWER, locked: true }), ringing: { kind: 'direct', id: 'bia' }, mayRecord: false });
+  const unlocked = start();
+  await unlocked.signIn();
+  expect(unlocked.alerts.did('askUnlock')).toHaveLength(1);
+  expect(unlocked.calls.accept).not.toHaveBeenCalled();
+  unlocked.alerts.lock(false);
+  expect(unlocked.store.get().locked).toBe(false); // or it would cover Android's question
+  await settle();
+  expect(unlocked.calls.accept).toHaveBeenCalledTimes(1);
+  expect(unlocked.store.get()).toMatchObject({ answering: false, show: 'call' });
+
+  const givenUp = start();
+  await givenUp.signIn();
+  givenUp.calls.become({ phase: 'idle' });
+  await settle();
+  expect(givenUp.calls.accept).not.toHaveBeenCalled();
+  expect(givenUp.store.get()).toMatchObject({ answering: false, locked: true });
+
+  const left = start();
+  await left.signIn();
+  left.signOut();
+  await settle();
+  await left.signIn();
+  left.alerts.tap('answer', 'direct', 'bia');
+  await settle();
+  expect(left.alerts.did('askUnlock')).toHaveLength(2); // not stuck waiting for the first
 });
 
 test('answered with the phone unlocked, locking it later hides the app as always', async () => {
@@ -206,6 +251,8 @@ test('too late with the phone locked, it goes back to being locked', async () =>
   expect(store.get().locked).toBe(true); // long enough to be read
   await new Promise((resolve) => { setTimeout(resolve, 20); });
   expect(alerts.log.at(-1)).toEqual(['callOverLock', false]);
+  expect(store.get()).toMatchObject({ answering: false, locked: true });
+  alerts.lock(false);
   expect(store.get().locked).toBe(false);
 });
 

@@ -74,6 +74,13 @@ const parts = {
     await sendAlert(over(first));
     await shows([], 'quem ligou desistiu: some');
 
+    const left = call();
+    await sendAlert(left);
+    await shows([left], 'toca de novo');
+    await killApp(); // as Android does whenever it needs the memory
+    await sendAlert(over(left));
+    await shows([], 'some mesmo que o Android tenha fechado o app enquanto tocava');
+
     const late = call();
     await sendAlert(over(late));
     await sendAlert(late);

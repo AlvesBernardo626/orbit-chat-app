@@ -98,7 +98,7 @@ jobs:
         env:
           KEY: ${{ secrets.ORBIT_KEYSTORE }}
           ORBIT_KEYSTORE_PASSWORD: ${{ secrets.ORBIT_KEYSTORE_PASSWORD }}
-          GOOGLE_SERVICES: ${{ vars.GOOGLE_SERVICES }}
+          GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
           ORBIT_KEYSTORE: ${{ runner.temp }}/orbit.keystore
           ORBIT_GOOGLE_SERVICES: ${{ runner.temp }}/google-services.json
         run: |

@@ -97,7 +97,7 @@ Em **Settings > Environments**, um ambiente chamado `publicacao`, com **Deployme
 |---|---|---|
 | `ORBIT_KEYSTORE` | secret | o arquivo da chave em base64, copiado pelo comando abaixo |
 | `ORBIT_KEYSTORE_PASSWORD` | secret | a senha da chave |
-| `GOOGLE_SERVICES` | variable | o conteúdo do `google-services.json` |
+| `GOOGLE_SERVICES` | secret | o conteúdo do `google-services.json`. Não é secreto para o Google, mas uma variável comum apareceria nos registros públicos |
 
 ```powershell
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\Orbit-chaves\orbit.keystore")) | Set-Clipboard

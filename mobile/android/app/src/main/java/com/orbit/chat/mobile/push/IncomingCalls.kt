@@ -10,6 +10,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -39,6 +40,9 @@ object IncomingCalls {
 
   const val CHANNEL = "incoming"
   private const val ID = 72
+  private const val KIND = "orbit.kind"
+  private const val WHO = "orbit.id"
+  private const val TICKET = "orbit.ticket"
   private const val RING_MS = 45_000L // as long as callers wait
 
   var onChange: (() -> Unit)? = null
@@ -63,8 +67,15 @@ object IncomingCalls {
 
   fun over(context: Context, kind: String, id: String, ticket: String?) {
     remember(ticket)
-    val shown = call ?: return
+    val shown = call ?: leftRinging(context) ?: return
     if (if (shown.ticket != null) shown.ticket == ticket else shown.kind == kind && shown.id == id) clear(context)
+  }
+
+  /** The call of a notification from before Android closed the app: it goes on
+   * ringing without us. */
+  private fun leftRinging(context: Context): IncomingCall? {
+    val about = notifications(context).activeNotifications.firstOrNull { it.id == ID }?.notification?.extras ?: return null
+    return IncomingCall(about.getString(KIND) ?: return null, about.getString(WHO) ?: return null, "", "", about.getString(TICKET))
   }
 
   /** The app heard of a call by itself. False if it has to make the sound:
@@ -186,6 +197,11 @@ object IncomingCalls {
       .setOngoing(true)
       .setSilent(inPhoneCall) // would ring in the person's ear
       .setTimeoutAfter(ringMs)
+      .addExtras(Bundle().apply {
+        putString(KIND, call.kind)
+        putString(WHO, call.id)
+        putString(TICKET, call.ticket)
+      })
       .setContentIntent(open(Openings.CALL))
       .setFullScreenIntent(fullScreen, true)
       .setStyle(
