@@ -10,7 +10,7 @@
 const assert = require('node:assert/strict');
 const {
   APP, PORT, closePhone, findPhone, killApp, lockPhone, notifications, onPhone, openPhone, pressNotification, recording,
-  reopenTunnel, sendAlert, shell, tap, tapInCall,
+  reopenTunnel, sendAlert, shell, startApp, tap, tapInCall,
 } = require('./phoneControls');
 
 process.env.ORBIT_SERVER_URL = `http://localhost:${PORT}`;
@@ -24,6 +24,8 @@ const { createWindows, sleep } = require('./windows');
 const DEADLINE_MS = 240000;
 const DATABASE = 'fake://phone-alerts';
 const BACKGROUND_MS = 3000; // instead of the usual 30 s
+// Samsung paints the buttons of every app's calls its own way: white on a light green.
+const CALL_BUTTONS = { least: 2 };
 const TALKING = `one.pc && one.pc.connectionState === 'connected' && flows(one.pc, 'audio')`;
 const { openWindow, closeAll } = createWindows('phoneAlerts', ['ana (PC)', 'bia', 'caio']);
 const push = {
@@ -60,7 +62,7 @@ const parts = {
     const first = call();
     await sendAlert(first);
     await shows([{ title: 'bia', text: 'Chamada de voz' }], 'a chamada aparece com o app fechado');
-    await pressNotification('Chamada de voz', 'Atender', { others: ['Recusar'], press: false });
+    await pressNotification('Chamada de voz', 'Atender', { ...CALL_BUTTONS, others: ['Recusar'], press: false });
     console.log('ok: dá para ler Atender e Recusar');
     await sendAlert(over(call())); // of another call
     await sleep(800);
@@ -76,7 +78,7 @@ const parts = {
 
     await sendAlert(call());
     await shows([{ title: 'bia', text: 'Chamada de voz' }], 'a chamada seguinte toca');
-    await pressNotification('Chamada de voz', 'Recusar');
+    await pressNotification('Chamada de voz', 'Recusar', CALL_BUTTONS);
     await shows([], 'recusar tira a notificação');
 
     const hello = message('caio', 'Enviou uma mensagem');
@@ -85,6 +87,8 @@ const parts = {
     await sendAlert(message('bia', 'Enviou uma mensagem'));
     await shows([hello, { title: 'bia', text: 'Enviou uma mensagem' }], 'uma notificação por conversa');
     assert.equal((await shell(`dumpsys activity activities | grep -c 'topResumedActivity.*${APP}' || true`)).trim(), '0', 'nada abre sozinho');
+    await startApp();
+    await shows([], 'abrir pelo ícone limpa os avisos');
   },
 
   /** Calls and messages that come from the server, with the app closed. */
@@ -101,12 +105,12 @@ const parts = {
 
     await killApp();
     await callAna('para recusar');
-    await pressNotification('Chamada de voz', 'Recusar');
+    await pressNotification('Chamada de voz', 'Recusar', CALL_BUTTONS);
     await bia.until(`one.state === 'idle'`, 'recusar sem abrir o app avisa quem ligou');
     assert.equal((await shell(`dumpsys activity activities | grep -c 'topResumedActivity.*${APP}' || true`)).trim(), '0', 'recusar não abre o app');
 
     await callAna('para desistir');
-    await pressNotification('Chamada de voz', 'Atender');
+    await pressNotification('Chamada de voz', 'Atender', CALL_BUTTONS);
     await bia.run('one.cancelOutgoing()');
     await onPhone('Conversas', 'quem atendeu tarde fica no app');
     await sleep(1500);
@@ -176,7 +180,7 @@ async function callAna(how) {
 }
 
 async function answerAndTalk() {
-  await pressNotification('Chamada de voz', 'Atender');
+  await pressNotification('Chamada de voz', 'Atender', CALL_BUTTONS);
   await bia.until(TALKING, 'o PC ouve o celular');
   await tapInCall('hangUp');
   await bia.until(`one.state === 'idle'`, 'e desliga');

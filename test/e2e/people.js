@@ -18,8 +18,9 @@ async function createAccounts(port, names = NAMES) {
     await call(other.socket, 'friend:respond', { friendshipId: target.friendshipId, accept: true });
   }
   const { group } = await call(ana.socket, 'group:create', { name: 'turma', memberIds: others.map((u) => u.user.id) });
-  const again = await call(connect(url), 'auth:login', { username: 'ana', password: 'senha-teste' });
-  users.forEach((u) => u.socket.disconnect());
+  const elsewhere = connect(url);
+  const again = await call(elsewhere, 'auth:login', { username: 'ana', password: 'senha-teste' });
+  [elsewhere, ...users.map((u) => u.socket)].forEach((socket) => socket.disconnect());
   return { users, group, anaAgain: again.token };
 }
 

@@ -177,8 +177,9 @@ async function contrast([x1, y1, x2, y2]) {
 
 /** Finds buttons of the notification that says `text`, one of Orbit's, and
  * presses the first, unless told not to. Reads the shade, where other apps may
- * have theirs, but tells nothing about them. The buttons have to be readable. */
-async function pressNotification(text, button, { others = [], press = true } = {}) {
+ * have theirs, but tells nothing about them. The buttons have to be readable;
+ * `least`: how much their letters stand out, less where the phone picks the colors. */
+async function pressNotification(text, button, { others = [], press = true, least = 4 } = {}) {
   const find = (xml, label) => {
     const [, bounds] = xml.match(new RegExp(`(?:text|content-desc)="${label}"[^>]*bounds="([^"]*)"`)) || [];
     if (!bounds) return null;
@@ -195,7 +196,7 @@ async function pressNotification(text, button, { others = [], press = true } = {
           const place = find(xml, label);
           if (!place) throw new Error(`"${label}" não está na notificação do Orbit`);
           const readable = await contrast(place);
-          if (readable < 4) throw new Error(`mal se lê "${label}" na notificação: contraste ${readable.toFixed(1)}`);
+          if (readable < least) throw new Error(`mal se lê "${label}" na notificação: contraste ${readable.toFixed(1)}`);
         }
         if (press) await shell(`input tap ${(at[0] + at[2]) >> 1} ${(at[1] + at[3]) >> 1}`);
         return;
@@ -213,11 +214,12 @@ async function pressNotification(text, button, { others = [], press = true } = {
   }
 }
 
-/** Orbit's own notifications at this moment: [{ title, text }]. */
+/** Orbit's own notifications at this moment: [{ title, text }], without the
+ * one Android adds to gather them. */
 async function notifications() {
   const all = await shell('dumpsys notification --noredact');
   const [list] = all.slice(all.indexOf('Notification List:')).split(/\n {0,2}\S/);
-  return list.split('NotificationRecord(').slice(1).filter((one) => one.includes(`pkg=${APP} `)).map((one) => {
+  return list.split('NotificationRecord(').slice(1).filter((one) => one.includes(`pkg=${APP} `) && !one.includes('AUTOGROUP_SUMMARY')).map((one) => {
     const read = (name) => (one.match(new RegExp(`android\\.${name}=\\w+ \\((.*)\\)`)) || [])[1];
     return { title: read('title'), text: read('text') };
   });
