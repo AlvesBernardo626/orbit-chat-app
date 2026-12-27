@@ -145,7 +145,7 @@ class OrbitAlerts(private val context: ReactApplicationContext) : NativeOrbitAle
     // Not every maker kept every page.
     for (intent in listOf(page, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))) {
       try {
-        return context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return context.openPage(intent)
       } catch (e: ActivityNotFoundException) {
         Log.w(NAME, "no page for $name", e)
       }

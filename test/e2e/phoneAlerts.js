@@ -5,6 +5,9 @@
 //   npm run test:phone:alerts            everything
 //   npm run test:phone:alerts native     only these parts, in this order
 //
+// `missing` needs the app built with a google-services.json (BUILD.md), even a
+// made-up one: without it the app only says that Google is missing.
+//
 // It rings out loud. Google is left out: alerts are delivered by adb. The
 // phone is ana, who ends up with it locked.
 const assert = require('node:assert/strict');
@@ -26,6 +29,7 @@ const DATABASE = 'fake://phone-alerts';
 const BACKGROUND_MS = 3000; // instead of the usual 30 s
 // Samsung paints the buttons of every app's calls its own way: white on a light green.
 const CALL_BUTTONS = { least: 2 };
+const NOTIFY = 'android.permission.POST_NOTIFICATIONS';
 const TALKING = `one.pc && one.pc.connectionState === 'connected' && flows(one.pc, 'audio')`;
 const { openWindow, closeAll } = createWindows('phoneAlerts', ['ana (PC)', 'bia', 'caio']);
 const push = {
@@ -129,6 +133,54 @@ const parts = {
     await onPhone('cheguei', 'o toque abre a conversa');
     await shows([], 'abrir o Orbit limpa os avisos');
     await shell('input keyevent 4');
+  },
+
+  /** The page of what is missing: each thing taken away shows up there, its
+   * button opens the right page of Android's, and giving it back removes it. */
+  async missing() {
+    const resumed = async () => ((await shell('dumpsys activity activities | grep topResumedActivity || true')).match(/ ([\w.]+\/[\w.$]+) /) || [])[1] || '';
+    const battery = (sign) => shell(`dumpsys deviceidle whitelist ${sign}${APP}`);
+    const fullScreen = (mode) => shell(`cmd appops set ${APP} USE_FULL_SCREEN_INTENT ${mode}`);
+    const taken = {
+      battery: { take: () => battery('-'), give: () => battery('+'), action: 'Permitir em segundo plano', page: /RequestIgnoreBatteryOptimizations/ },
+      fullScreen: { take: () => fullScreen('deny'), give: () => fullScreen('allow'), action: 'Permitir tela cheia', page: /FullScreenIntent/ },
+      // As if refused for good, so that the app does not ask again. Android closes it then.
+      notifications: {
+        take: async () => { await shell(`pm revoke ${APP} ${NOTIFY}`); await shell(`pm set-permission-flags ${APP} ${NOTIFY} user-set user-fixed`); },
+        give: async () => { await shell(`pm clear-permission-flags ${APP} ${NOTIFY} user-set user-fixed`); await shell(`pm grant ${APP} ${NOTIFY}`); },
+        action: 'Permitir notificações', page: /AppNotificationSettings/, closes: true,
+      },
+    };
+    await battery('+');
+    await fullScreen('allow');
+    const openPage = async () => {
+      await tap('Você');
+      await onPhone('Status');
+      await shell('input swipe 500 1500 500 500 300'); // the row is further down
+      await sleep(800);
+      await tap(/^Receber chamadas/);
+    };
+    await openPage();
+    await onPhone('Tudo certo para receber chamadas', 'nada falta');
+    try {
+      for (const [name, { take, give, action, page, closes }] of Object.entries(taken)) {
+        await shell('input keyevent 3');
+        await take();
+        await startApp();
+        if (closes) await openPage();
+        await tap(action);
+        let seen = '';
+        for (let i = 0; i < 15 && !page.test(seen); i++) { await sleep(400); seen = await resumed(); }
+        assert.match(seen, page, `a página de ${name}, e não ${seen}`);
+        console.log(`ok: ${name} aparece como falta e abre ${seen}`);
+        await shell('input keyevent 3');
+        await give();
+        await startApp();
+        await onPhone('Tudo certo para receber chamadas', `${name} de volta, sai da lista`);
+      }
+    } finally {
+      for (const { give } of Object.values(taken)) await give();
+    }
   },
 
   /** Leaves the phone locked. */

@@ -113,10 +113,10 @@ class OrbitUpdates(private val context: ReactApplicationContext) : NativeOrbitUp
   override fun askToInstall() {
     val page = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
     try {
-      context.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      context.openPage(page)
     } catch (e: ActivityNotFoundException) {
       Log.w(NAME, "no page to allow installing", e)
-      context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      context.openPage(Intent(Settings.ACTION_SECURITY_SETTINGS))
     }
   }
 
