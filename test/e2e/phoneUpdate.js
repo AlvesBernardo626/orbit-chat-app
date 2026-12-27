@@ -18,7 +18,7 @@ const { releaseInfo } = require('../../mobile/scripts/release-info');
 const { createAccounts } = require('./people');
 const { sleep } = require('./windows');
 
-const DEADLINE_MS = 300000; // someone has to answer on the phone
+const DEADLINE_MS = 780000; // someone has to answer on the phone
 const RELEASES_PORT = 4733; // mobile/src/server/local.js
 const VERSION = process.env.ORBIT_TEST_VERSION || '1.9.1';
 
@@ -71,7 +71,7 @@ async function main() {
   page.damaged = false;
   await tap('Tentar de novo');
   console.log('>> No celular: confirme a atualização.');
-  assert.ok(await until(async () => await installed() === VERSION, 120000), 'a versão nova não foi instalada');
+  assert.ok(await until(async () => await installed() === VERSION, 600000), 'a versão nova não foi instalada');
   await startApp();
   await onPhone('Conversas', 'atualiza e continua na conta');
 }

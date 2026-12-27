@@ -36,7 +36,8 @@ async function orbitInFront() {
   await shell('input keyevent 0'); // no key at all, but the screen stays on
   // One line for each display: a capture is a display too, where nothing has the focus.
   const [focus] = (await shell('dumpsys window | grep mCurrentFocus')).split('\n').filter((line) => line.trim() && !line.includes('=null'));
-  if (!focus) return false;
+  // The lock screen, or the shade, keeps the focus for a moment under what opens over it.
+  if (!focus || focus.includes(' NotificationShade}')) return false;
   if (!focus.includes(APP)) throw new Error(`o Orbit não está à frente no celular: ${focus.trim()}`);
   return true;
 }
