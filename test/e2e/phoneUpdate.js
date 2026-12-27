@@ -32,7 +32,7 @@ function serveRelease(apk) {
     [`/download/v${VERSION}/Orbit-${VERSION}.apk`]: () => (page.damaged ? damaged : apk),
   };
   http.createServer((req, res) => {
-    const file = files[req.url];
+    const file = files[req.url.split('?')[0]]; // React Native adds the time, against caches
     res.writeHead(file ? 200 : 404).end(file?.());
   }).listen(RELEASES_PORT, '127.0.0.1');
   return page;
@@ -60,7 +60,9 @@ async function main() {
   await sleep(1500);
   await startApp(); // looks for updates as it comes back
   await onPhone(`Orbit ${VERSION}`, 'oferece a versão nova');
-  await tap(/^Baixar e instalar/);
+  // Goes on by itself if it was accepted in another run that ended in the settings.
+  const next = await onPhone(/^(Baixar e instalar|Tentar de novo)/);
+  if (next.label !== 'Tentar de novo') await tap(/^Baixar e instalar/);
   console.log('>> No celular: permita que o Orbit teste instale apps, se ele pedir, e volte.');
   assert.ok(await until(() => onPhone('Tentar de novo').then(() => true), 120000), 'o arquivo alterado deveria ser recusado');
   assert.equal(await installed(), before);
