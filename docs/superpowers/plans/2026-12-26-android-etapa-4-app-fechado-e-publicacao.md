@@ -250,7 +250,7 @@ Conferido em 26/12/2026 nas páginas oficiais:
 | Quem liga desiste: para de tocar em até 3 s | Passou em 27/12, pelo Google real: 1,3 s |
 | Mensagem com o app fechado: aviso sem o texto; tocar abre a conversa | Passou em 27/12, pelo Google real |
 | Não perturbe: mensagem não avisa, chamada toca | Passou em 27/12, pelo Google real |
-| Celular no silencioso: vibra ou fica quieto, como numa ligação | |
+| Celular no silencioso: vibra ou fica quieto, como numa ligação | Não conferido: o dono preferiu pular (27/12). Pronto para rodar: `test:phone:alerts silent` |
 | Sair da conta: nada mais chega | Passou em 27/12, pelo Google real: o Google já nem aceita avisos para o celular |
 | Conversar, ligar e transmitir como antes (`test:phone`, `test:phone:share`) | Passou em 27/12 |
 
