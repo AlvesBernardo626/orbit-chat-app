@@ -102,12 +102,7 @@ jobs:
           ORBIT_KEYSTORE: ${{ runner.temp }}/orbit.keystore
           ORBIT_GOOGLE_SERVICES: ${{ runner.temp }}/google-services.json
         run: |
-          if [ -z "$KEY" ] || [ -z "$ORBIT_KEYSTORE_PASSWORD" ] || [ -z "$GOOGLE_SERVICES" ]; then
-            echo "::error::Faltam valores no ambiente publicacao do GitHub. Veja o BUILD.md."
-            exit 1
-          fi
-          base64 --decode <<< "$KEY" > "$ORBIT_KEYSTORE"
-          printf '%s' "$GOOGLE_SERVICES" > "$ORBIT_GOOGLE_SERVICES"
+          bash mobile/scripts/release-secrets.sh
           cd mobile/android
           ./gradlew assembleRelease
 
