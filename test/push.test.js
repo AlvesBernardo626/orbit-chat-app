@@ -91,7 +91,10 @@ test('a Google that does not answer is given up on', async () => {
   }));
   const push = createPush({ serviceAccount: ACCOUNT, fetch, timeoutMs: 20 });
   let result;
+  // The time limit alone doesn't keep Node running, unlike the server's connections.
+  const running = setInterval(() => {}, 1000);
   await listen(async () => { result = await push.send(['a'], {}, { ttlSeconds: 45 }); });
+  clearInterval(running);
   assert.deepEqual(result, { delivered: [], gone: [] });
 });
 
