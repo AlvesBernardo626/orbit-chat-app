@@ -31,7 +31,7 @@ const { createPush } = require('../../server/push');
 const { createAccounts, exposeCalls } = require('./people');
 const { createWindows, sleep } = require('./windows');
 
-const DEADLINE_MS = 240000;
+const DEADLINE_MS = 360000;
 const DATABASE = 'fake://phone-alerts';
 const BACKGROUND_MS = 3000; // instead of the usual 30 s
 // Samsung paints the buttons of every app's calls its own way: white on a light green.
@@ -157,6 +157,95 @@ const parts = {
     await onPhone('cheguei', 'o toque abre a conversa');
     await shows([], 'abrir o Orbit limpa os avisos');
     await shell('input keyevent 4');
+  },
+
+  /** The same person on the PC, a group, someone who gives up, and who asked
+   * not to be disturbed. */
+  async others() {
+    await openBia();
+    const ana = people.users[0];
+    const anaPc = await openWindow(0, people.anaAgain, exposeCalls);
+    await killApp();
+    await callAna('também no celular');
+    await anaPc.until(`one.state === 'ringing'`, 'e no PC');
+    await anaPc.run('one.acceptIncoming()');
+    await shows([], 'atender no PC cala o celular fechado');
+    await bia.until(TALKING, 'a conversa é com o PC');
+    await bia.run('one.endCall()');
+
+    await callAna('de novo');
+    const since = Date.now();
+    await bia.run('one.cancelOutgoing()');
+    await shows([], 'quem ligou desistiu');
+    const took = Date.now() - since;
+    assert.ok(took < 3000, `demorou ${took} ms para parar de tocar`);
+    console.log(`ok: para de tocar em ${took} ms`);
+
+    await bia.run(`many.startGroupCall(${JSON.stringify(people.group)})`);
+    await shows([{ title: 'turma', text: 'bia iniciou uma chamada em grupo' }], 'o grupo toca com o app fechado');
+    await pressNotification('bia iniciou uma chamada em grupo', 'Atender', CALL_BUTTONS);
+    await bia.until('hearsEveryone(1)', 'bia ouve o celular no grupo');
+    await tapInCall('hangUp');
+    await bia.run('many.leaveCall()');
+    await anaPc.run('net.disconnect()'); // or messages would only go there
+    await killApp();
+
+    const socket = connect(`http://localhost:${PORT}`);
+    await ask(socket, 'auth:session', { token: ana.token });
+    await ask(socket, 'status:update', { status: 'dnd' });
+    socket.disconnect();
+    const caio = connect(`http://localhost:${PORT}`);
+    await ask(caio, 'auth:session', { token: people.users[2].token });
+    await ask(caio, 'message:send', { to: ana.user.id, text: 'psiu' });
+    caio.disconnect();
+    await sleep(google ? 6000 : 2000);
+    await shows([], 'em "Não perturbe", a mensagem não avisa');
+    await callAna('em "Não perturbe"');
+    await bia.run('one.cancelOutgoing()');
+    await shows([], 'e para');
+  },
+
+  /** As after hours forgotten on a table: Android asleep for good, and the
+   * app among those it hardly lets run, without the exception it asks for. */
+  async asleep() {
+    await openBia();
+    await killApp();
+    try {
+      await shell(`dumpsys deviceidle whitelist -${APP}`);
+      await shell(`am set-standby-bucket ${APP} rare`);
+      await shell('dumpsys battery unplug');
+      await shell('input keyevent 223'); // the screen goes off
+      await sleep(2000);
+      await shell('dumpsys deviceidle force-idle');
+      assert.match(await shell('dumpsys deviceidle get deep'), /IDLE/, 'o Android deveria estar em sono profundo');
+      await sleep(5000);
+      await callAna('em sono profundo');
+      await bia.run('one.cancelOutgoing()');
+      await shows([], 'e para');
+    } finally {
+      await shell('dumpsys deviceidle unforce');
+      await shell('dumpsys battery reset');
+      await shell(`am set-standby-bucket ${APP} active`);
+    }
+  },
+
+  /** Leaving the account: whatever still comes for it is ignored. */
+  async leave() {
+    const { pushId } = phoneSession();
+    await startApp();
+    await tap('Você');
+    await onPhone('Status');
+    await shell('input swipe 500 1500 500 500 300');
+    await sleep(800);
+    await tap('Sair da conta');
+    await tap(/^sair$/i); // Android writes it in capitals
+    await onPhone('Entrar', 'o celular saiu da conta');
+    assert.ok(!phoneSession()?.pushId || phoneSession().pushId !== pushId, 'o servidor ainda avisaria este celular');
+    await killApp();
+    if (google) await push.send([pushId], call(), { ttlSeconds: 45 });
+    else await sendAlert(call());
+    await sleep(google ? 8000 : 2000);
+    await shows([], 'nada mais chega');
   },
 
   /** The page of what is missing: each thing taken away shows up there, its
