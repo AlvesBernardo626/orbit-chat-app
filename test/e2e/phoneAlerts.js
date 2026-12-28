@@ -208,25 +208,70 @@ const parts = {
   /** As after hours forgotten on a table: Android asleep for good, and the
    * app among those it hardly lets run, without the exception it asks for. */
   async asleep() {
+    assert.ok(google, 'só faz sentido com o Google: defina ORBIT_FIREBASE_CREDENTIAL');
+    // Whatever restarts the debugging ends the script: pretending the phone is
+    // unplugged does, and so does locking it, which is why it comes first.
+    assert.doesNotMatch(await shell('dumpsys battery'), /powered: true/, 'tire o celular do carregador');
     await openBia();
     await killApp();
-    try {
-      await shell(`dumpsys deviceidle whitelist -${APP}`);
-      await shell(`am set-standby-bucket ${APP} rare`);
-      await shell('dumpsys battery unplug');
-      await shell('input keyevent 223'); // the screen goes off
+    await lockPhone();
+    await sleep(4000);
+    await reopenTunnel();
+    const script = Buffer.from(ASLEEP).toString('base64');
+    await shell(`echo ${script} | base64 -d > ${ON_PHONE}.sh; rm -f ${ON_PHONE}.log; setsid nohup sh ${ON_PHONE}.sh > /dev/null 2>&1 < /dev/null &`);
+    await sleep(15000);
+    await bia.run(`one.startCall(${JSON.stringify(people.users[0].user)})`);
+    await sleep(12000);
+    await bia.run('one.cancelOutgoing()');
+    let log = '';
+    for (let i = 0; i < 60 && !log.includes('restored'); i++) {
       await sleep(2000);
-      await shell('dumpsys deviceidle force-idle');
-      assert.match(await shell('dumpsys deviceidle get deep'), /IDLE/, 'o Android deveria estar em sono profundo');
-      await sleep(5000);
-      await callAna('em sono profundo');
-      await bia.run('one.cancelOutgoing()');
-      await shows([], 'e para');
-    } finally {
-      await shell('dumpsys deviceidle unforce');
-      await shell('dumpsys battery reset');
-      await shell(`am set-standby-bucket ${APP} active`);
+      log = await shell(`cat ${ON_PHONE}.log`).catch(() => ''); // not reachable while asleep
     }
+    const seen = log.trim().split(/\r?\n/);
+    console.log(`   no celular: ${seen.filter((line, n) => line.slice(11) !== seen[n - 1]?.slice(11)).join(' | ')}`);
+    assert.ok(log.includes('restored'), 'o celular não voltou ao normal');
+    const rang = seen.findIndex((line) => line.endsWith('ringing'));
+    assert.ok(rang > 0 && / IDLE quiet$/.test(seen[rang - 1]), 'deveria tocar em sono profundo');
+    assert.ok(seen.slice(rang).some((line) => line.endsWith('quiet')), 'deveria parar de tocar');
+    console.log('ok: toca em sono profundo, e para');
+    await shell(`rm -f ${ON_PHONE}.sh ${ON_PHONE}.log`);
+  },
+
+  /** Closed in the list of recent apps, which is what people do. */
+  async recents() {
+    await openBia();
+    await startApp();
+    await onPhone('Conversas');
+    const [, task] = (await shell('dumpsys activity recents')).match(new RegExp(`Recent #\\d+: Task\\{\\w+ #(\\d+) .*:${APP.replaceAll('.', '\\.')}[ }]`)) || [];
+    assert.ok(task, 'o Orbit deveria estar entre os recentes');
+    await shell('input keyevent 3');
+    await sleep(1000);
+    await shell(`am stack remove ${task}`);
+    for (let i = 0; i < 20 && (await shell(`pidof ${APP} || true`)).trim(); i++) await sleep(500);
+    assert.equal((await shell(`pidof ${APP} || true`)).trim(), '', 'o Android deveria ter encerrado o Orbit');
+    await callAna('fechado pelos recentes');
+    await answerAndTalk();
+  },
+
+  /** With the sound off, which only the owner of the phone can choose. */
+  async silent() {
+    const setting = async (name) => (await shell(`settings get global ${name}`)).trim();
+    const mode = { 0: 'silencioso', 1: 'vibrar' }[await setting('mode_ringer')];
+    assert.ok(mode, 'ponha o celular no silencioso ou para vibrar');
+    assert.equal(await setting('zen_mode'), '0', 'desligue o "Não perturbe" do celular');
+    await openBia();
+    await killApp();
+    const rings = async () => (await shell('dumpsys vibrator_manager')).split('\n').filter((line) => line.includes('usage: RINGTONE') && line.includes(APP)).map((line) => line.trim()).sort(); // by time
+    const before = (await rings()).at(-1);
+    await callAna(`com o celular em "${mode}"`);
+    await sleep(6000);
+    await bia.run('one.cancelOutgoing()');
+    await shows([], 'e para');
+    await sleep(1000);
+    const last = (await rings()).at(-1);
+    console.log(`   vibração: ${last && last !== before ? last.match(/duration: *(\d+ms)/)[1] : 'nenhuma'}`);
+    assert.equal(!!last && last !== before, mode === 'vibrar', 'deveria vibrar só em "vibrar"');
   },
 
   /** Leaving the account: whatever still comes for it is ignored. */
@@ -351,6 +396,30 @@ async function answerAndTalk() {
   await bia.until(`one.state === 'idle'`, 'e desliga');
 }
 
+// Run by the phone itself: asleep, it can't be reached from here. It writes
+// down, each second, how deep Android sleeps and whether Orbit is ringing, and
+// leaves everything as it was.
+const ON_PHONE = '/data/local/tmp/orbit-asleep';
+const ASLEEP = `
+restore() {
+  dumpsys deviceidle unforce
+  am set-standby-bucket ${APP} active
+  echo "$(date +%s) restored" >> ${ON_PHONE}.log
+}
+trap restore EXIT
+dumpsys deviceidle whitelist -${APP}
+am set-standby-bucket ${APP} rare
+dumpsys deviceidle force-idle
+n=0
+while [ $n -lt 45 ]; do
+  n=$((n + 1))
+  state=quiet
+  dumpsys notification --noredact | grep 'NotificationRecord(' | grep 'pkg=${APP} ' | grep -q 'id=72 ' && state=ringing
+  echo "$(date +%s) $(dumpsys deviceidle get deep) $state" >> ${ON_PHONE}.log
+  sleep 1
+done
+`;
+
 const phoneSession = () => collection(DATABASE, 'sessions').docs.filter((s) => s.userId === people.users[0].user.id).at(-1);
 
 const deliver = (data) => (google ? push.send([phoneSession().pushId], data, { ttlSeconds: 45 }) : sendAlert(data));
@@ -370,7 +439,7 @@ async function main() {
   people = await createAccounts(PORT);
   await openPhone();
   await alertable();
-  for (const name of wanted.length ? wanted : Object.keys(parts)) {
+  for (const name of wanted.length ? wanted : Object.keys(parts).filter((name) => !['asleep', 'silent'].includes(name))) {
     console.log(`-- ${name}`);
     await parts[name]();
   }

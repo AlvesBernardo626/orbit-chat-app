@@ -241,18 +241,18 @@ Conferido em 26/12/2026 nas páginas oficiais:
 
 | Prova no celular do dono | Resultado |
 |---|---|
-| App fechado pelos recentes: a chamada toca, Atender conecta e os dois se ouvem | |
-| Celular bloqueado e parado há uma hora: toca | |
-| Bloqueado com senha: atender mostra só a chamada; ao desligar, volta o bloqueio | |
-| Recusar pela notificação: quem liga fica sabendo | |
-| PC e celular tocam; atender no PC cala o celular | |
-| Chamada em grupo com o app fechado | |
-| Quem liga desiste: para de tocar em até 3 s | |
-| Mensagem com o app fechado: aviso sem o texto; tocar abre a conversa | |
-| Não perturbe: mensagem não avisa, chamada toca | |
+| App fechado pelos recentes: a chamada toca, Atender conecta e os dois se ouvem | Tocou em 27/12 fechado à mão pelo dono; fechado por comando, tocou, atendeu e o PC ouviu o celular |
+| Celular bloqueado e parado há uma hora: toca | Passou em 27/12 com o sono profundo do Android forçado, em vez de uma hora de relógio |
+| Bloqueado com senha: atender mostra só a chamada; ao desligar, volta o bloqueio | Passou em 27/12, pelo Google real |
+| Recusar pela notificação: quem liga fica sabendo | Passou em 27/12, pelo Google real |
+| PC e celular tocam; atender no PC cala o celular | Passou em 27/12, pelo Google real |
+| Chamada em grupo com o app fechado | Passou em 27/12, pelo Google real |
+| Quem liga desiste: para de tocar em até 3 s | Passou em 27/12, pelo Google real: 1,3 s |
+| Mensagem com o app fechado: aviso sem o texto; tocar abre a conversa | Passou em 27/12, pelo Google real |
+| Não perturbe: mensagem não avisa, chamada toca | Passou em 27/12, pelo Google real |
 | Celular no silencioso: vibra ou fica quieto, como numa ligação | |
-| Sair da conta: nada mais chega | |
-| Conversar, ligar e transmitir como antes (`test:phone`, `test:phone:share`) | |
+| Sair da conta: nada mais chega | Passou em 27/12, pelo Google real: o Google já nem aceita avisos para o celular |
+| Conversar, ligar e transmitir como antes (`test:phone`, `test:phone:share`) | Passou em 27/12 |
 
 - [ ] **Passo 2: Revisão independente** do conjunto, correções com teste e a suíte inteira: `npm test`, `npx jest`, `npm run test:chat`, `npm run test:calls` (também com o 1.9.0), `npm run test:phone`, `test:phone:share`, `test:phone:alerts` — Expected: tudo PASS.
 - [ ] **Passo 3: Commit** `Record the phone results of the closed app stage`
@@ -266,7 +266,7 @@ Tudo é gratuito. Quando chegar a hora de cada item, o passo a passo vem junto, 
 1. **Já no começo — conta do Google para distribuir apps.** Conta de distribuição limitada no Android Developer Console, com verificação em duas etapas e um perfil de pagamentos com nome e endereço legais. O registro do pacote precisa da impressão digital da chave do item 2.
 2. **Já no começo — chave de assinatura.** Um comando pronto pede uma senha, que só o dono digita, e cria o arquivo em `%USERPROFILE%\Orbit-chaves`, fora do repositório. Guardar uma cópia do arquivo e da senha em outro lugar: **perdê-los obriga todos a desinstalar e instalar de novo.**
 3. **Antes da Tarefa 8 — projeto no Firebase**, com dois apps: `com.orbit.chat.mobile` e `com.orbit.chat.mobile.dev`. Baixar o `google-services.json` e a credencial do servidor para `Orbit-chaves`. Aprovar este plano inclui deixar os programas de teste, neste PC, usarem esses dois arquivos sem mostrar o conteúdo.
-4. **Antes de publicar — colar os valores:** a credencial do Firebase em `FIREBASE_SERVICE_ACCOUNT`, no Render; a chave e a senha nos segredos do ambiente `publicacao`, no GitHub, limitado à `main`; o `google-services.json` numa variável.
+4. **Antes de publicar — colar os valores:** a credencial do Firebase em `FIREBASE_SERVICE_ACCOUNT`, no Render; a chave e a senha nos segredos do ambiente `publicacao`, no GitHub, limitado à `main`; o `google-services.json` em outro segredo do mesmo ambiente (uma variável apareceria nos registros públicos).
 5. **Celular com depuração por Wi-Fi** nas Tarefas 3 a 6 e 8, e confirmar as instalações da Tarefa 6.
 6. **Depois de publicar — autorizar o celular de cada amigo** no painel do Google, pelo link e código.
 
